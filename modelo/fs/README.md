@@ -1,0 +1,1 @@
+Rutas, directorios, FCB y archivos abiertos

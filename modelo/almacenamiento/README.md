@@ -1,0 +1,1 @@
+Disco .fs, MBR, bloques y mapa de bits
