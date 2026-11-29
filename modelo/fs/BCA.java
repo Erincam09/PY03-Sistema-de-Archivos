@@ -4,7 +4,7 @@ import java.nio.ByteBuffer;
 
 public class BCA {
 
-    public static final int tamano = 128;       // bytes por FCB
+    public static final int tamano = 128;       // bytes por BCA
     public static final int largoNombre = 32;
 
     public static final byte desocupado = 0;
