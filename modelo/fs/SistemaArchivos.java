@@ -1,79 +1,112 @@
 package modelo.fs;
 
 import modelo.almacenamiento.*;
+import utils.Texto;
 
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.List;
 
-
 public class SistemaArchivos {
 
-    public static final int tamanoBloque = 512;   // bytes por bloque
-    public static final int tamEntrada = 36; // bytes por entrada de directorio (id + nombre)
+    public static final int tamEntrada = 36;   // bytes por entrada de directorio (id + nombre)
 
+    private int tamanoBloque;                  // ahora sale del format / del MBR
     private DiscoVirtual disco;
     private Bloques supBloques;
     private MapeoBits bitmap;
 
-    public void format(String ruta, int tamanoBytes) throws IOException {
-        disco = DiscoVirtual.crear(ruta, tamanoBytes, tamanoBloque);
+    // ----------------------- FORMAT / ABRIR ------------------------------
+
+    public void format(String ruta, int tamanoBytes, int tamBloque, int totalFCB, int estrategia, String nombreVolumen) throws IOException {
+
+        // Validaciones de lo que el usuario configura
+        if (tamBloque != 512 && tamBloque != 1024 && tamBloque != 2048) {
+            throw new IOException("Tamano de bloque invalido (use 512, 1024 o 2048)");
+        }
+        if (estrategia < Bloques.esSecuencial || estrategia > Bloques.esIndice) {
+            throw new IOException("Estrategia invalida (1=secuencial, 2=lista, 3=indice)");
+        }
+        if (totalFCB < 16 || totalFCB > 1024) {
+            throw new IOException("La cantidad de BCA debe estar entre 16 y 1024");
+        }
+        if (nombreVolumen.length() > Bloques.largoNombre) {
+            throw new IOException("Nombre de volumen muy largo");
+        }
+
+        tamanoBloque = tamBloque;
+
+        // Se calcula el layout del disco
         supBloques = new Bloques();
         supBloques.tamanoBloque = tamanoBloque;
-        supBloques.totalBloques = disco.getTotalBloques();
+        supBloques.totalBloques = tamanoBytes / tamanoBloque;
         supBloques.inicioBitmap = 2;
-        supBloques.bloquesBitmap = (supBloques.totalBloques + tamanoBloque * 8 - 1) / (tamanoBloque * 8); 
-
+        supBloques.bloquesBitmap = (supBloques.totalBloques + tamanoBloque * 8 - 1) / (tamanoBloque * 8);
         supBloques.inicioFCB = supBloques.inicioBitmap + supBloques.bloquesBitmap;
-
-        supBloques.totalFCB = 128;
-        supBloques.bloquesFCB = supBloques.totalFCB * BCA.tamano / tamanoBloque;
+        supBloques.totalFCB = totalFCB;
+        supBloques.bloquesFCB = (totalFCB * BCA.tamano + tamanoBloque - 1) / tamanoBloque;
         supBloques.inicioDatos = supBloques.inicioFCB + supBloques.bloquesFCB;
-
-        supBloques.estrategia = 1; // indexada
+        supBloques.estrategia = estrategia;
         supBloques.fechaCreacion = System.currentTimeMillis();
+        supBloques.nombreVolumen = nombreVolumen;
 
-        // Inicializar bitmap
+        if (supBloques.totalBloques < supBloques.inicioDatos + 20) {
+            throw new IOException("Disco demasiado pequeno para esa configuracion");
+        }
+
+        disco = DiscoVirtual.crear(ruta, tamanoBytes, tamanoBloque);
+
+        // Bitmap: los bloques del sistema quedan ocupados
         bitmap = new MapeoBits(supBloques.totalBloques);
         for (int i = 0; i < supBloques.inicioDatos; i++) {
-            bitmap.ocupar(i); // bloques reservados
+            bitmap.ocupar(i);
         }
         supBloques.bloquesLibres = bitmap.contarLibres();
 
-                
-        byte[] mbr = new byte[tamanoBloque];
-        ByteBuffer.wrap(mbr).putShort((short) 0x55AA);
-        disco.escribirBloque(0, mbr);
+        // MBR: firma, tamano de bloque, total de bloques, donde esta el superbloque y nombre
+        ByteBuffer mbr = ByteBuffer.allocate(tamanoBloque);
+        mbr.putShort((short) 0x55AA);
+        mbr.putInt(tamanoBloque);
+        mbr.putInt(supBloques.totalBloques);
+        mbr.putInt(1);
+        mbr.put(Texto.aBytes(nombreVolumen, Bloques.largoNombre));
+        disco.escribirBloque(0, mbr.array());
 
-        // Tabla de FCB limpia (todos LIBRE)
+        // Tabla de BCA limpia (todos desocupados)
         for (int i = 0; i < supBloques.bloquesFCB; i++) {
-
             int numero = supBloques.inicioFCB + i;
             byte[] bloque = new byte[tamanoBloque];
             disco.escribirBloque(numero, bloque);
         }
 
         BCA raiz = crearBCA(BCA.directorio, "/", 0, 0, 7, 5);
-        agregarDirectorio(raiz, raiz.id, "."); 
-        agregarDirectorio(raiz, raiz.id, ".."); 
+        agregarDirectorio(raiz, raiz.id, ".");
+        agregarDirectorio(raiz, raiz.id, "..");
 
-        int userID = crearDirectorio("user", raiz.id, 0,0, 7, 5);
+        int userID = crearDirectorio("user", raiz.id, 0, 0, 7, 5);
         crearDirectorio("root", userID, 0, 0, 7, 0);
 
         guardarMetadatos();
-
     }
-    
 
     public void abrir(String ruta) throws IOException {
 
-        disco = DiscoVirtual.abrir(ruta, tamanoBloque);
+        // El tamano de bloque esta en el MBR, que siempre empieza en el byte 0.
+        // Se lee con 512 (el minimo posible) y luego se abre con el tamano real.
+        DiscoVirtual temporal = DiscoVirtual.abrir(ruta, 512);
+        ByteBuffer mbr = ByteBuffer.wrap(temporal.leerBloque(0));
+        temporal.cerrar();
 
+        if (mbr.getShort() != (short) 0x55AA) {
+            throw new IOException("El archivo no es un disco valido (MBR sin firma)");
+        }
+        tamanoBloque = mbr.getInt();
+
+        disco = DiscoVirtual.abrir(ruta, tamanoBloque);
         supBloques = Bloques.fromBytes(disco.leerBloque(1));
 
         byte[] todoslosDatos = new byte[supBloques.bloquesBitmap * tamanoBloque];
-
         for (int i = 0; i < supBloques.bloquesBitmap; i++) {
             byte[] bloque = disco.leerBloque(supBloques.inicioBitmap + i);
             for (int j = 0; j < tamanoBloque; j++) {
@@ -97,6 +130,12 @@ public class SistemaArchivos {
         }
     }
 
+    public String infoFS() {
+        int usados = supBloques.totalBloques - supBloques.bloquesLibres;
+        return "Nombre del FileSystem: " + supBloques.nombreVolumen + "\n" + "Estrategia: " + Bloques.nombreEstrategia(supBloques.estrategia) + "\n" + "Tamano de bloque: " + tamanoBloque + " bytes\n"
+             + "Tamano: " + (supBloques.totalBloques * tamanoBloque / 1024) + " KB\n" + "Espacio utilizado: " + (usados * tamanoBloque / 1024) + " KB\n"   + "Disponible: " + (supBloques.bloquesLibres * tamanoBloque / 1024) + " KB";
+    }
+
     // ----------------------- SECCION DE BLOQUES ------------------------------
 
     public int reservarBloque() throws IOException {
@@ -110,6 +149,12 @@ public class SistemaArchivos {
         return libre;
     }
 
+    // Marca un bloque concreto como ocupado (para la asignacion secuencial)
+    private void ocuparBloque(int bloque) {
+        bitmap.ocupar(bloque);
+        supBloques.bloquesLibres--;
+    }
+
     public void liberarBloque(int bloque) throws IOException {
         if (!bitmap.estaOcupado(bloque)) {
             throw new IOException("Bloque ya estaba libre");
@@ -118,14 +163,13 @@ public class SistemaArchivos {
         supBloques.bloquesLibres++;
     }
 
-
     // ----------------------- SECCION DE BCA ------------------------------
 
-    public BCA leerBCA (int id) throws IOException {
+    public BCA leerBCA(int id) throws IOException {
         if (id < 0 || id >= supBloques.totalFCB) {
             throw new IOException("ID de BCA invalido");
         }
-        
+
         int pos = id * BCA.tamano;
         int bloque = supBloques.inicioFCB + pos / tamanoBloque;
         int desp = pos % tamanoBloque;
@@ -135,12 +179,10 @@ public class SistemaArchivos {
         for (int i = 0; i < BCA.tamano; i++) {
             bcaBytes[i] = bloqueDatos[desp + i];
         }
-
-        BCA bca = BCA.fromBytes(bcaBytes);
-        return bca;
+        return BCA.fromBytes(bcaBytes);
     }
 
-    public void escribirBCA (BCA bca) throws IOException {
+    public void escribirBCA(BCA bca) throws IOException {
         if (bca.id < 0 || bca.id >= supBloques.totalFCB) {
             throw new IOException("ID de BCA invalido");
         }
@@ -181,14 +223,47 @@ public class SistemaArchivos {
         throw new IOException("No hay BCA libres");
     }
 
+    // ----------------------- las 3 estrategias ------------------
+    //    En las tres, bca.bloqueIndice guarda:
+    //   la indexada  el bloque que lista los bloques de datos
+    //   en la secuencial  el primer bloque del archivo (los demas van seguidos)
+    //   en la lista (encadenada)  el primer bloque de la cadena
 
-    // ------------------------------ Aca el contenido de forma indexada -----------------------------
+    // Copia datos[desde...] a un bloque completo (lo que sobre queda en ceros)
+    private byte[] armarBloque(byte[] datos, int desde) {
+        byte[] bloque = new byte[tamanoBloque];
+        for (int j = 0; j < tamanoBloque; j++) {
+            if (desde + j < datos.length) {
+                bloque[j] = datos[desde + j];
+            }
+        }
+        return bloque;
+    }
 
-    private void liberarContenidodelBCA (BCA bca) throws IOException {
-        if (bca.bloqueIndice != -1) {
-            byte[] bloqueIndice = disco.leerBloque(bca.bloqueIndice);
-            ByteBuffer b = ByteBuffer.wrap(bloqueIndice);
-            
+
+    private void liberarContenidodelBCA(BCA bca) throws IOException {
+        if (bca.bloqueIndice == -1) {
+            return;
+        }
+
+        if (supBloques.estrategia == Bloques.esSecuencial) {
+            int cantidad = (bca.tamano2 + tamanoBloque - 1) / tamanoBloque;
+            for (int i = 0; i < cantidad; i++) {
+                liberarBloque(bca.bloqueIndice + i);
+            }
+
+        } else if (supBloques.estrategia == Bloques.esLista) {
+            int bloque = bca.bloqueIndice;
+            while (bloque != 0) {                       // 0 = fin de la cadena
+
+                byte[] contenido = disco.leerBloque(bloque);
+                int siguiente = ByteBuffer.wrap(contenido).getInt();
+                liberarBloque(bloque);
+                bloque = siguiente;
+            }
+
+        } else {
+            ByteBuffer b = ByteBuffer.wrap(disco.leerBloque(bca.bloqueIndice));
             for (int i = 0; i < tamanoBloque / 4; i++) {
                 int bloqueDatos = b.getInt();
                 if (bloqueDatos != 0) {
@@ -196,42 +271,23 @@ public class SistemaArchivos {
                 }
             }
             liberarBloque(bca.bloqueIndice);
-            bca.bloqueIndice = -1;
-        } 
-        return;
+        }
+        bca.bloqueIndice = -1;
     }
 
-    public void escribirContenido (BCA bca, byte[] datos) throws IOException {
+    
+
+    public void escribirContenido(BCA bca, byte[] datos) throws IOException {
         liberarContenidodelBCA(bca);
 
         if (datos.length == 0) {
             bca.tamano2 = 0;
+        } else if (supBloques.estrategia == Bloques.esSecuencial) {
+            escribirSecuencial(bca, datos);
+        } else if (supBloques.estrategia == Bloques.esLista) {
+            escribirLista(bca, datos);
         } else {
-            int bloquesNecesarios = (datos.length + tamanoBloque - 1) / tamanoBloque;
-            if (bloquesNecesarios > tamanoBloque / 4) {
-                throw new IOException("Archivo demasiado grande para estrategia indexada");
-            }
-
-            int bloqueIndice = reservarBloque();
-            ByteBuffer b = ByteBuffer.allocate(tamanoBloque);
-
-            for (int i = 0; i < bloquesNecesarios; i++) {
-                int bloqueDatos = reservarBloque();
-                b.putInt(bloqueDatos);
-
-                byte[] bloque = new byte[tamanoBloque];
-                
-                for (int j = 0; j < tamanoBloque; j++) {
-                    int pos = i * tamanoBloque + j;
-                    if (pos < datos.length) {
-                        bloque[j] = datos[pos];
-                    }
-                }
-                disco.escribirBloque(bloqueDatos, bloque);
-            }
-            disco.escribirBloque(bloqueIndice, b.array());
-            bca.bloqueIndice = bloqueIndice;
-            bca.tamano2 = datos.length;
+            escribirIndexado(bca, datos);
         }
 
         bca.fechaModificacion = System.currentTimeMillis();
@@ -239,33 +295,127 @@ public class SistemaArchivos {
         guardarMetadatos();
     }
 
-    public byte[] leerContenidodelBCA (BCA bca) throws IOException {
+    private void escribirSecuencial(BCA bca, byte[] datos) throws IOException {
+        int cantidad = (datos.length + tamanoBloque - 1) / tamanoBloque;
+        int inicio = bitmap.buscarLibres(cantidad);
+        if (inicio == -1) {
+            throw new IOException("No hay " + cantidad + " bloques libres seguidos");
+        }
+
+        for (int i = 0; i < cantidad; i++) {
+            ocuparBloque(inicio + i);
+            disco.escribirBloque(inicio + i, armarBloque(datos, i * tamanoBloque));
+        }
+        bca.bloqueIndice = inicio;
+        bca.tamano2 = datos.length;
+    }
+
+    private void escribirLista(BCA bca, byte[] datos) throws IOException {
+        int capacidad = tamanoBloque - 4;       // los primeros 4 bytes son el "siguiente"
+        int cantidad = (datos.length + capacidad - 1) / capacidad;
+        if (cantidad > supBloques.bloquesLibres) {
+            throw new IOException("No hay espacio suficiente");
+        }
+
+        int[] bloques = new int[cantidad];
+        for (int i = 0; i < cantidad; i++) {
+            bloques[i] = reservarBloque();
+        }
+
+        for (int i = 0; i < cantidad; i++) {
+            int siguiente = 0;                  // 0 = ultimo bloque
+            if (i < cantidad - 1) {
+                siguiente = bloques[i + 1];
+            }
+
+            byte[] bloque = new byte[tamanoBloque];
+            ByteBuffer.wrap(bloque).putInt(siguiente);
+            for (int j = 0; j < capacidad; j++) {
+                int pos = i * capacidad + j;
+                if (pos < datos.length) {
+                    bloque[4 + j] = datos[pos];
+                }
+            }
+            disco.escribirBloque(bloques[i], bloque);
+        }
+        bca.bloqueIndice = bloques[0];
+        bca.tamano2 = datos.length;
+    }
+
+    private void escribirIndexado(BCA bca, byte[] datos) throws IOException {
+        int cantidad = (datos.length + tamanoBloque - 1) / tamanoBloque;
+        if (cantidad > tamanoBloque / 4) {
+            throw new IOException("Archivo demasiado grande para estrategia indexada");
+        }
+        if (cantidad + 1 > supBloques.bloquesLibres) {
+            throw new IOException("No hay espacio suficiente");
+        }
+
+        int bloqueIndice = reservarBloque();
+        ByteBuffer b = ByteBuffer.allocate(tamanoBloque);
+
+        for (int i = 0; i < cantidad; i++) {
+            int bloqueDatos = reservarBloque();
+            b.putInt(bloqueDatos);
+            disco.escribirBloque(bloqueDatos, armarBloque(datos, i * tamanoBloque));
+        }
+        disco.escribirBloque(bloqueIndice, b.array());
+        bca.bloqueIndice = bloqueIndice;
+        bca.tamano2 = datos.length;
+    }
+
+    
+    public byte[] leerContenidodelBCA(BCA bca) throws IOException {
         byte[] datos = new byte[bca.tamano2];
         if (bca.bloqueIndice == -1) {
             return datos;
         }
-        byte[] bloqueIndice = disco.leerBloque(bca.bloqueIndice);
-        ByteBuffer b = ByteBuffer.wrap(bloqueIndice);
-        
-        int bloquesNecesarios = (bca.tamano2 + tamanoBloque - 1) / tamanoBloque;
 
-        for (int i = 0; i < bloquesNecesarios; i++) {
-            int bloqueDatos = b.getInt();
-            byte[] bloque = disco.leerBloque(bloqueDatos);
-            for (int j = 0; j < tamanoBloque; j++) {
-                int pos = i * tamanoBloque + j;
-                if (pos < bca.tamano2) {
-                    datos[pos] = bloque[j];
+        if (supBloques.estrategia == Bloques.esSecuencial) {
+            int cantidad = (bca.tamano2 + tamanoBloque - 1) / tamanoBloque;
+            for (int i = 0; i < cantidad; i++) {
+                byte[] bloque = disco.leerBloque(bca.bloqueIndice + i);
+                for (int j = 0; j < tamanoBloque; j++) {
+                    int pos = i * tamanoBloque + j;
+                    if (pos < bca.tamano2) {
+                        datos[pos] = bloque[j];
+                    }
+                }
+            }
+
+        } else if (supBloques.estrategia == Bloques.esLista) {
+            int capacidad = tamanoBloque - 4;
+            int bloque = bca.bloqueIndice;
+            int copiados = 0;
+            while (bloque != 0 && copiados < bca.tamano2) {
+                byte[] contenido = disco.leerBloque(bloque);
+                int siguiente = ByteBuffer.wrap(contenido).getInt();
+                for (int j = 0; j < capacidad && copiados < bca.tamano2; j++) {
+                    datos[copiados] = contenido[4 + j];
+                    copiados++;
+                }
+                bloque = siguiente;
+            }
+
+        } else {
+            ByteBuffer b = ByteBuffer.wrap(disco.leerBloque(bca.bloqueIndice));
+            int cantidad = (bca.tamano2 + tamanoBloque - 1) / tamanoBloque;
+            for (int i = 0; i < cantidad; i++) {
+                byte[] bloque = disco.leerBloque(b.getInt());
+                for (int j = 0; j < tamanoBloque; j++) {
+                    int pos = i * tamanoBloque + j;
+                    if (pos < bca.tamano2) {
+                        datos[pos] = bloque[j];
+                    }
                 }
             }
         }
         return datos;
     }
 
-    // ------------------------------ SECCION DE DIRECTORIOS -----------------------------
+    // ----------------------- SECCION DE DIRECTORIOS ------------------------
 
-    public List<Directorios> listarDirectorios (BCA dir) throws IOException {
-
+    public List<Directorios> listarDirectorios(BCA dir) throws IOException {
         ByteBuffer b = ByteBuffer.wrap(leerContenidodelBCA(dir));
         List<Directorios> lista = new ArrayList<>();
         int cantidad = dir.tamano2 / tamEntrada;
@@ -274,40 +424,37 @@ public class SistemaArchivos {
             int id = b.getInt();
             byte[] nombreBytes = new byte[BCA.largoNombre];
             b.get(nombreBytes);
-            String nombre = new String(nombreBytes).trim();
-            lista.add(new Directorios(id, nombre));
+            String nombre = Texto.aTexto(nombreBytes);
+            Directorios entrada = new Directorios(id, nombre);
+            lista.add(entrada);
         }
         return lista;
     }
 
-    public void guardarDirectorios (BCA dir, List<Directorios> lista) throws IOException {
+    public void guardarDirectorios(BCA dir, List<Directorios> lista) throws IOException {
         ByteBuffer b = ByteBuffer.allocate(lista.size() * tamEntrada);
         for (Directorios entrada : lista) {
             b.putInt(entrada.id);
-            byte[] nombreBytes = new byte[BCA.largoNombre];
-            byte[] origen = entrada.nombre.getBytes();
-            for (int i = 0; i < origen.length && i < BCA.largoNombre; i++) {
-                nombreBytes[i] = origen[i];
-            }
+            byte[] nombreBytes = Texto.aBytes(entrada.nombre, BCA.largoNombre);
             b.put(nombreBytes);
         }
         escribirContenido(dir, b.array());
     }
 
-    public void agregarDirectorio (BCA dir, int idHijo, String nombre) throws IOException {
+    public void agregarDirectorio(BCA dir, int idHijo, String nombre) throws IOException {
         List<Directorios> lista = listarDirectorios(dir);
         for (Directorios entrada : lista) {
             if (entrada.nombre.equals(nombre)) {
                 throw new IOException("Nombre de directorio ya existe");
             }
         }
-        lista.add(new Directorios(idHijo, nombre));
+        Directorios nuevaEntrada = new Directorios(idHijo, nombre);
+        lista.add(nuevaEntrada);
         guardarDirectorios(dir, lista);
     }
 
-    public int buscarDirectorio (BCA dir, String nombre) throws IOException {
-        List<Directorios> lista = listarDirectorios(dir);
-        for (Directorios entrada : lista) {
+    public int buscarDirectorio(BCA dir, String nombre) throws IOException {
+        for (Directorios entrada : listarDirectorios(dir)) {
             if (entrada.nombre.equals(nombre)) {
                 return entrada.id;
             }
@@ -315,7 +462,7 @@ public class SistemaArchivos {
         return -1;
     }
 
-    public int crearDirectorio (String nombre, int idPadre, int propietario, int grupo, int permDueno, int permGrupo) throws IOException {
+    public int crearDirectorio(String nombre, int idPadre, int propietario, int grupo, int permDueno, int permGrupo) throws IOException {
         BCA nuevo = crearBCA(BCA.directorio, nombre, propietario, grupo, permDueno, permGrupo);
         agregarDirectorio(nuevo, nuevo.id, ".");
         agregarDirectorio(nuevo, idPadre, "..");
@@ -325,26 +472,22 @@ public class SistemaArchivos {
         return nuevo.id;
     }
 
+    // ----------------------- RUTAS ------------------------
 
-    // ------------------------------ Van rutas -----------------------------
-
-    public int resolverRuta (String ruta, int idDireccionActual) throws IOException {
-        int actual = 0;
+    public int resolverRuta(String ruta, int idDireccionActual) throws IOException {
+        int actual = idDireccionActual;
         if (ruta.startsWith("/")) {
             actual = 0; // raiz
-        } else {
-            actual = idDireccionActual;
         }
 
         for (String parte : ruta.split("/")) {
             if (parte.isEmpty() || parte.equals(".")) {
                 continue;
-            } 
+            }
             BCA dir = leerBCA(actual);
             if (dir.tipo != BCA.directorio) {
                 return -1;
             }
-
             actual = buscarDirectorio(dir, parte);
             if (actual == -1) {
                 return -1;
@@ -353,9 +496,8 @@ public class SistemaArchivos {
         return actual;
     }
 
-
-    // ------------------------------ por si las moscas -----------------------------
-
+    
+    // ----------------------- por si las moscas ------------------------
     public Bloques getSupBloques() {
         return supBloques;
     }
@@ -368,6 +510,9 @@ public class SistemaArchivos {
         return disco;
     }
 
+    public int getTamanoBloque() {
+        return tamanoBloque;
+    }
 
     public void cerrar() throws IOException {
         guardarMetadatos();

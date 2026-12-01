@@ -59,4 +59,17 @@ public class MapeoBits {
         }
         return sb.toString();
     }
+
+    // Busca "cantidad" bloques libres seguidos, devuelve el primero o -1
+    public int buscarLibres(int cantidad) {
+        int inicio = bits.nextClearBit(0);
+        while (inicio + cantidad <= total) {
+            int ocupado = bits.nextSetBit(inicio);   // proximo bloque ocupado
+            if (ocupado == -1 || ocupado >= inicio + cantidad) {
+                return inicio;                       // cabe antes del ocupado
+            }
+            inicio = bits.nextClearBit(ocupado);     // salta al siguiente hueco
+        }
+        return -1;
+    }
 }
