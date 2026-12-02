@@ -472,6 +472,26 @@ public class SistemaArchivos {
         return nuevo.id;
     }
 
+    public void crearArchivo(String nombre, BCA padre, int propietario, int grupo,
+                             int permDueno, int permGrupo) throws IOException {
+        if (buscarDirectorio(padre, nombre) != -1) {
+            throw new IOException("Ya existe: " + nombre);
+        }
+
+        BCA archivo = crearBCA(BCA.archivo, nombre, propietario, grupo, permDueno, permGrupo);
+        try {
+            agregarDirectorio(padre, archivo.id, nombre);
+        } catch (IOException error) {
+            try {
+                archivo.tipo = BCA.desocupado;
+                escribirBCA(archivo);
+            } catch (IOException errorAlLiberar) {
+                error.addSuppressed(errorAlLiberar);
+            }
+            throw error;
+        }
+    }
+
     // ----------------------- RUTAS ------------------------
 
     public int resolverRuta(String ruta, int idDireccionActual) throws IOException {
