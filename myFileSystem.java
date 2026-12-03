@@ -5,24 +5,40 @@ import modelo.seguridad.Sesion;
 import modelo.seguridad.TablaUsuarios;
 import vista.VentanaConsola;
 
-import java.awt.event.WindowAdapter;
-import java.awt.event.WindowEvent;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.UUID;
 
+import javax.swing.JOptionPane;
 import javax.swing.SwingUtilities;
 
-public class Main {
+public class myFileSystem {
 
     public static void main(String[] args) throws IOException {
-        if (args.length != 1 || !args[0].equals("--prueba")) {
-            System.out.println("Para abrir la consola de prueba: java -cp out Main --prueba");
+        if (args.length > 1) {
+            System.out.println("Uso: java -cp out myFileSystem [ruta.fs | --prueba]");
             return;
         }
 
+        boolean prueba = args.length == 1 && args[0].equals("--prueba");
+        ControladorConsola controlador = prueba ? crearPrueba() : new ControladorConsola();
+        SwingUtilities.invokeLater(() -> {
+            VentanaConsola ventana = new VentanaConsola(controlador);
+            ventana.setVisible(true);
+            if (args.length == 1 && !prueba) {
+                try {
+                    controlador.abrir(Path.of(args[0]), ventana::pedirDato);
+                } catch (IOException | IllegalArgumentException error) {
+                    JOptionPane.showMessageDialog(ventana, error.getMessage(),
+                            "Error al abrir el disco", JOptionPane.ERROR_MESSAGE);
+                }
+            }
+        });
+    }
+
+    private static ControladorConsola crearPrueba() throws IOException {
         Path carpeta = Files.createTempDirectory("py03-");
         Path ruta = carpeta.resolve("prueba.fs");
         carpeta.toFile().deleteOnExit();
@@ -39,20 +55,6 @@ public class Main {
         fs.escribirContenido(fs.leerBCA(idEjemplo),
                 "Hola desde el disco virtual.".getBytes(StandardCharsets.UTF_8));
 
-        SwingUtilities.invokeLater(() -> {
-            ControladorConsola controlador = new ControladorConsola(fs, sesion);
-            VentanaConsola ventana = new VentanaConsola(controlador);
-            ventana.addWindowListener(new WindowAdapter() {
-                @Override
-                public void windowClosing(WindowEvent evento) {
-                    try {
-                        fs.cerrar();
-                    } catch (IOException error) {
-                        System.err.println("Error al cerrar el disco de prueba: " + error.getMessage());
-                    }
-                }
-            });
-            ventana.setVisible(true);
-        });
+        return new ControladorConsola(fs, usuarios, sesion);
     }
 }

@@ -51,15 +51,6 @@ public class MapeoBits {
         return bm;
     }
 
-    // Para depurar: muestra 0 y 1
-    public String comoTexto() {
-        StringBuilder sb = new StringBuilder();
-        for (int i = 0; i < total; i++) {
-            sb.append(bits.get(i) ? '1' : '0');
-        }
-        return sb.toString();
-    }
-
     // Busca "cantidad" bloques libres seguidos, devuelve el primero o -1
     public int buscarLibres(int cantidad) {
         int inicio = bits.nextClearBit(0);

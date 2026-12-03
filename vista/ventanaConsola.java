@@ -17,13 +17,18 @@ import java.awt.event.FocusAdapter;
 import java.awt.event.FocusEvent;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
+import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
+import java.io.IOException;
+import java.util.Arrays;
 import javax.swing.BorderFactory;
 import javax.swing.JButton;
 import javax.swing.JComponent;
 import javax.swing.JFrame;
 import javax.swing.JLabel;
+import javax.swing.JOptionPane;
 import javax.swing.JPanel;
+import javax.swing.JPasswordField;
 import javax.swing.JScrollPane;
 import javax.swing.JTextArea;
 import javax.swing.JTextField;
@@ -51,6 +56,16 @@ public class VentanaConsola extends JFrame {
         // Swing requiere quitar la decoración antes de llamar a pack().
         setUndecorated(true);
         setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
+        addWindowListener(new WindowAdapter() {
+            @Override
+            public void windowClosing(WindowEvent evento) {
+                try {
+                    controlador.cerrar();
+                } catch (IOException error) {
+                    JOptionPane.showMessageDialog(VentanaConsola.this, error.getMessage());
+                }
+            }
+        });
 
         JPanel contenido = new JPanel(new BorderLayout(0, 12));
         contenido.setBackground(FONDO);
@@ -116,8 +131,20 @@ public class VentanaConsola extends JFrame {
                 return;
             }
 
-            historial.append("> " + linea + "\n");
-            historial.append(controlador.ejecutar(linea) + "\n\n");
+            if (linea.equals("clear")) {
+                historial.setText("");
+                return;
+            }
+            if (linea.equals("exit")) {
+                dispatchEvent(new WindowEvent(this, WindowEvent.WINDOW_CLOSING));
+                return;
+            }
+
+            String comando = linea.split("\\s+", 2)[0];
+            boolean pideClave = comando.equals("su") || comando.equals("passwd")
+                    || comando.equals("useradd") || comando.equals("format");
+            historial.append("> " + (pideClave ? comando : linea) + "\n");
+            historial.append(controlador.ejecutar(linea, this::pedirDato) + "\n\n");
             historial.setCaretPosition(historial.getDocument().getLength());
         });
 
@@ -128,6 +155,23 @@ public class VentanaConsola extends JFrame {
         pack();
         setSize(960, 540);
         setLocationRelativeTo(null);
+    }
+
+    public String pedirDato(String mensaje, boolean oculta) {
+        if (!oculta) {
+            return JOptionPane.showInputDialog(this, mensaje);
+        }
+
+        JPasswordField campo = new JPasswordField(20);
+        int opcion = JOptionPane.showConfirmDialog(this, campo, mensaje,
+                JOptionPane.OK_CANCEL_OPTION, JOptionPane.PLAIN_MESSAGE);
+        char[] clave = campo.getPassword();
+        campo.setText("");
+        try {
+            return opcion == JOptionPane.OK_OPTION ? new String(clave) : null;
+        } finally {
+            Arrays.fill(clave, '\0');
+        }
     }
 
     private JPanel crearEncabezado() {

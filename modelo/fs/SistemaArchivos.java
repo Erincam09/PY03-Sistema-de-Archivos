@@ -1,6 +1,8 @@
 package modelo.fs;
 
-import modelo.almacenamiento.*;
+import modelo.almacenamiento.Bloques;
+import modelo.almacenamiento.DiscoVirtual;
+import modelo.almacenamiento.MapeoBits;
 import utils.Texto;
 
 import java.io.IOException;
@@ -668,16 +670,8 @@ public class SistemaArchivos {
         return supBloques;
     }
 
-    public MapeoBits getBitmap() {
-        return bitmap;
-    }
-
     public DiscoVirtual getDisco() {
         return disco;
-    }
-
-    public int getTamanoBloque() {
-        return tamanoBloque;
     }
 
     public void cerrar() throws IOException {

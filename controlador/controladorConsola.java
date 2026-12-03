@@ -1,26 +1,32 @@
 package controlador;
 
 import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.function.BiFunction;
 
 import controlador.comandos.ComandosArchivos;
 import controlador.comandos.ComandosNavegacion;
 import modelo.fs.SistemaArchivos;
+import modelo.seguridad.ComandosSeguridad;
 import modelo.seguridad.Sesion;
+import modelo.seguridad.TablaUsuarios;
 
 public class ControladorConsola {
-    private final SistemaArchivos fs;
-    private final ComandosArchivos archivos;
-    private final ComandosNavegacion navegacion;
-    private final Sesion sesion;
+    private SistemaArchivos fs;
+    private ComandosArchivos archivos;
+    private ComandosNavegacion navegacion;
+    private ComandosSeguridad seguridad;
+    private Sesion sesion;
 
-    public ControladorConsola(SistemaArchivos fs, Sesion sesion) {
-        this.fs = fs;
-        this.archivos = new ComandosArchivos(fs);
-        this.navegacion = new ComandosNavegacion(fs);
-        this.sesion = sesion;
+    public ControladorConsola() {
     }
 
-    public String ejecutar(String linea) {
+    public ControladorConsola(SistemaArchivos fs, TablaUsuarios usuarios, Sesion sesion) {
+        montar(fs, usuarios, sesion);
+    }
+
+    public String ejecutar(String linea, BiFunction<String, Boolean, String> pedir) {
         String entrada = linea.strip();
         if (entrada.isEmpty()) {
             return "";
@@ -30,6 +36,14 @@ public class ControladorConsola {
         String comando = partes[0];
 
         try {
+            if (comando.equals("format")) {
+                validarCantidad(partes, 1, "format");
+                return formatear(pedir);
+            }
+            if (fs == null) {
+                return "Escribe format para crear un disco.";
+            }
+
             if (fs.tieneArchivoAbierto(sesion)
                     && !comando.equals("q") && !comando.equals("viewFilesOpen")
                     && !comando.equals("viewFCB") && !comando.equals("infoFS")) {
@@ -37,6 +51,54 @@ public class ControladorConsola {
             }
 
             return switch (comando) {
+                case "whoami" -> {
+                    validarCantidad(partes, 1, "whoami");
+                    yield navegacion.whoami(sesion);
+                }
+                case "useradd" -> {
+                    validarCantidad(partes, 2, "useradd <usuario>");
+                    String nombre = solicitar(pedir, "Nombre completo", false);
+                    seguridad.useradd(sesion, partes[1], nombre, claveNueva(pedir));
+                    yield "Usuario creado: " + partes[1];
+                }
+                case "groupadd" -> {
+                    validarCantidad(partes, 2, "groupadd <grupo>");
+                    seguridad.groupadd(sesion, partes[1]);
+                    yield "Grupo creado: " + partes[1];
+                }
+                case "passwd" -> {
+                    validarCantidad(partes, 2, "passwd <usuario>");
+                    seguridad.passwd(sesion, partes[1], claveNueva(pedir));
+                    yield "Contraseña actualizada.";
+                }
+                case "su" -> {
+                    if (partes.length > 2) {
+                        throw new IllegalArgumentException("Uso: su [usuario]");
+                    }
+                    String usuario = partes.length == 2 ? partes[1] : "root";
+                    Sesion nueva = seguridad.su(usuario, solicitar(pedir, "Contraseña de " + usuario, true));
+                    if (nueva == null) {
+                        yield "Usuario o contraseña incorrectos.";
+                    }
+                    sesion = nueva;
+                    yield navegacion.whoami(sesion);
+                }
+                case "chmod" -> {
+                    validarCantidad(partes, 3, "chmod <permisos> <ruta>");
+                    seguridad.chmod(sesion, partes[1], partes[2]);
+                    yield "Permisos actualizados.";
+                }
+                case "chown", "chgrp" -> {
+                    boolean recursivo = partes.length > 1 && partes[1].equals("-R");
+                    int indice = recursivo ? 2 : 1;
+                    validarCantidad(partes, indice + 2, comando + " [-R] <nombre> <ruta>");
+                    if (comando.equals("chown")) {
+                        seguridad.chown(sesion, partes[indice], partes[indice + 1], recursivo);
+                    } else {
+                        seguridad.chgrp(sesion, partes[indice], partes[indice + 1], recursivo);
+                    }
+                    yield "Datos actualizados.";
+                }
                 case "touch" -> {
                     validarCantidad(partes, 2, "touch <archivo>");
                     archivos.touch(sesion, partes[1]);
@@ -125,6 +187,104 @@ public class ControladorConsola {
         } catch (IOException | IllegalArgumentException error) {
             return "Error: " + error.getMessage();
         }
+    }
+
+    private String formatear(BiFunction<String, Boolean, String> pedir) throws IOException {
+        if (fs != null) {
+            return "Ya hay un disco abierto. Inicia otra consola para crear un disco.";
+        }
+        String nombreArchivo = solicitar(pedir, "Ruta del nuevo disco (.fs)", false);
+        Path ruta = Path.of(nombreArchivo.endsWith(".fs") ? nombreArchivo : nombreArchivo + ".fs");
+        int capacidad = Integer.parseInt(solicitar(pedir, "Capacidad en bytes (por ejemplo, 1048576)", false));
+        int bloque = Integer.parseInt(solicitar(pedir, "Tamaño de bloque en bytes (512, 1024 o 2048)", false));
+        int cantidadBCA = Integer.parseInt(solicitar(pedir, "Cantidad de BCA (16 a 1024)", false));
+        int estrategia = Integer.parseInt(solicitar(pedir, "Asignación (1 secuencial, 2 lista, 3 índice)", false));
+        String volumen = solicitar(pedir, "Nombre del volumen", false);
+        String clave = claveNueva(pedir);
+
+        Files.createFile(ruta);
+        SistemaArchivos nuevo = new SistemaArchivos();
+        try {
+            nuevo.format(ruta.toString(), capacidad, bloque, cantidadBCA, estrategia, volumen);
+            TablaUsuarios usuarios = new TablaUsuarios(nuevo);
+            usuarios.iniciar(clave);
+            montar(nuevo, usuarios, new Sesion(usuarios.buscarUsuario("root")));
+            return "Disco creado: " + ruta.toAbsolutePath();
+        } catch (IOException | RuntimeException error) {
+            cerrarDiscoFallido(nuevo, error);
+            try {
+                Files.deleteIfExists(ruta);
+            } catch (IOException limpieza) {
+                error.addSuppressed(limpieza);
+            }
+            throw error;
+        }
+    }
+
+    public void abrir(Path ruta, BiFunction<String, Boolean, String> pedir) throws IOException {
+        if (fs != null || !Files.isRegularFile(ruta)) {
+            throw new IOException("No se puede abrir el disco: " + ruta);
+        }
+        String usuario = solicitar(pedir, "Usuario", false);
+        String clave = solicitar(pedir, "Contraseña", true);
+        SistemaArchivos existente = new SistemaArchivos();
+        try {
+            existente.abrir(ruta.toString());
+            TablaUsuarios usuarios = new TablaUsuarios(existente);
+            usuarios.cargar();
+            Sesion inicio = new ComandosSeguridad(existente, usuarios).su(usuario, clave);
+            if (inicio == null) {
+                throw new IOException("Usuario o contraseña incorrectos.");
+            }
+            montar(existente, usuarios, inicio);
+        } catch (IOException | RuntimeException error) {
+            cerrarDiscoFallido(existente, error);
+            throw error;
+        }
+    }
+
+    private void montar(SistemaArchivos sistema, TablaUsuarios usuarios, Sesion inicio) {
+        fs = sistema;
+        archivos = new ComandosArchivos(sistema);
+        navegacion = new ComandosNavegacion(sistema);
+        seguridad = new ComandosSeguridad(sistema, usuarios);
+        sesion = inicio;
+    }
+
+    public void cerrar() throws IOException {
+        if (fs != null) {
+            fs.cerrar();
+            fs = null;
+        }
+    }
+
+    private void cerrarDiscoFallido(SistemaArchivos sistema, Exception error) {
+        if (sistema.getDisco() != null) {
+            try {
+                sistema.getDisco().cerrar();
+            } catch (IOException cierre) {
+                error.addSuppressed(cierre);
+            }
+        }
+    }
+
+    private String claveNueva(BiFunction<String, Boolean, String> pedir) {
+        String clave = solicitar(pedir, "Nueva contraseña", true);
+        if (!clave.equals(solicitar(pedir, "Confirma la contraseña", true))) {
+            throw new IllegalArgumentException("Las contraseñas no coinciden.");
+        }
+        return clave;
+    }
+
+    private String solicitar(BiFunction<String, Boolean, String> pedir, String mensaje, boolean oculta) {
+        String valor = pedir.apply(mensaje, oculta);
+        if (valor == null) {
+            throw new IllegalArgumentException("Operación cancelada.");
+        }
+        if (valor.isBlank()) {
+            throw new IllegalArgumentException("Completa el campo: " + mensaje);
+        }
+        return oculta ? valor : valor.strip();
     }
 
     private void validarCantidad(String[] partes, int cantidad, String uso) {

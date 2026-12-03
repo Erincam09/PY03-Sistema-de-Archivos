@@ -1,0 +1,7 @@
+# Archivos y carpetas de compilación
+*.class
+/out/
+/out-verificacion/
+
+# Discos virtuales locales
+*.fs

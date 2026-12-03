@@ -105,15 +105,6 @@ public class TablaUsuarios {
         return null;
     }
 
-    public Usuario buscarUsuarioPorId(int id) {
-        for (Usuario u : usuarios) {
-            if (u.id == id) {
-                return u;
-            }
-        }
-        return null;
-    }
-
     public Grupo buscarGrupo(String nombre) {
         for (Grupo g : grupos) {
             if (g.nombre.equals(nombre)) {
@@ -188,11 +179,4 @@ public class TablaUsuarios {
         return u;
     }
 
-    public List<Usuario> getUsuarios() {
-        return usuarios;
-    }
-
-    public List<Grupo> getGrupos() {
-        return grupos;
-    }
 }
