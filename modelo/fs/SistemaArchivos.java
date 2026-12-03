@@ -492,6 +492,99 @@ public class SistemaArchivos {
         }
     }
 
+    public void borrarEntrada(BCA padre, Directorios referencia)
+            throws IOException {
+        BCA entrada = leerBCA(referencia.id);
+
+        if (entrada.tipo == BCA.directorio) {
+            for (Directorios hijo : listarDirectorios(entrada)) {
+                if (!hijo.nombre.equals(".") && !hijo.nombre.equals("..")) {
+                    borrarEntrada(leerBCA(entrada.id), hijo);
+                }
+            }
+        }
+
+        quitarEntrada(padre, referencia.nombre);
+        liberarEntrada(leerBCA(entrada.id));
+    }
+
+    public void moverEntrada(BCA entrada, BCA padreOrigen, String nombreOrigen,
+                             BCA padreDestino, String nombreDestino) throws IOException {
+        if (padreOrigen.id == padreDestino.id) {
+            List<Directorios> entradas = listarDirectorios(padreOrigen);
+            for (Directorios referencia : entradas) {
+                if (referencia.nombre.equals(nombreOrigen)) {
+                    referencia.nombre = nombreDestino;
+                    break;
+                }
+            }
+            guardarDirectorios(padreOrigen, entradas);
+        } else {
+            moverEntreDirectorios(entrada, padreOrigen, nombreOrigen, padreDestino, nombreDestino);
+        }
+
+        entrada = leerBCA(entrada.id);
+        entrada.nombre = nombreDestino;
+        entrada.fechaModificacion = System.currentTimeMillis();
+        escribirBCA(entrada);
+    }
+
+    private void moverEntreDirectorios(BCA entrada, BCA padreOrigen, String nombreOrigen,
+                                         BCA padreDestino, String nombreDestino)
+            throws IOException {
+        agregarDirectorio(padreDestino, entrada.id, nombreDestino);
+        boolean cambioPadre = false;
+        try {
+            if (entrada.tipo == BCA.directorio) {
+                cambiarPadre(entrada, padreDestino.id);
+                cambioPadre = true;
+            }
+            quitarEntrada(padreOrigen, nombreOrigen);
+        } catch (IOException error) {
+            try {
+                if (cambioPadre) {
+                    cambiarPadre(leerBCA(entrada.id), padreOrigen.id);
+                }
+            } catch (IOException errorAlRestaurar) {
+                error.addSuppressed(errorAlRestaurar);
+            }
+
+            try {
+                quitarEntrada(leerBCA(padreDestino.id), nombreDestino);
+            } catch (IOException errorAlRestaurar) {
+                error.addSuppressed(errorAlRestaurar);
+            }
+            throw error;
+        }
+    }
+
+    private void cambiarPadre(BCA directorio, int nuevoPadre) throws IOException {
+        List<Directorios> entradas = listarDirectorios(directorio);
+        for (Directorios entrada : entradas) {
+            if (entrada.nombre.equals("..")) {
+                entrada.id = nuevoPadre;
+                guardarDirectorios(directorio, entradas);
+                return;
+            }
+        }
+        throw new IOException("El directorio no tiene entrada para su padre.");
+    }
+
+    private void quitarEntrada(BCA padre, String nombre) throws IOException {
+        List<Directorios> entradas = listarDirectorios(padre);
+        if (!entradas.removeIf(entrada -> entrada.nombre.equals(nombre))) {
+            throw new IOException("No existe: " + nombre);
+        }
+        guardarDirectorios(padre, entradas);
+    }
+
+    public void liberarEntrada(BCA entrada) throws IOException {
+        escribirContenido(entrada, new byte[0]);
+        entrada.tipo = BCA.desocupado;
+        entrada.abierto = false;
+        escribirBCA(entrada);
+    }
+
     // ----------------------- RUTAS ------------------------
 
     public int resolverRuta(String ruta, int idDireccionActual) throws IOException {

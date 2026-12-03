@@ -45,7 +45,6 @@ public class ComandosArchivos {
         if (archivosEnLess.containsKey(sesion)) {
             throw new IOException("Cierra el archivo actual con q.");
         }
-
         BCA archivo = archivoLegible(sesion, ruta);
         String contenido = leerTexto(archivo);
         archivosEnLess.put(sesion, archivo.id);
@@ -61,27 +60,20 @@ public class ComandosArchivos {
     public List<String> whereis(Sesion sesion, String nombre, String rutaInicio)
             throws IOException {
         validarNombre(nombre);
-        BCA inicio = resolver(sesion, rutaInicio, true);
+        BCA inicio = resolver(sesion, rutaInicio);
 
         if (inicio.tipo != BCA.directorio) {
             throw new IOException("No es un directorio: " + rutaInicio);
         }
-
         verificarPermiso(sesion, inicio, Permisos.poderLeer);
         verificarPermiso(sesion, inicio, Permisos.poderEjecutar);
-
         List<String> resultados = new ArrayList<>();
-        buscarEnArbol(sesion, inicio, navegacion.rutaCompleta(inicio.id),
-                nombre, resultados);
+        buscarEnArbol(sesion, inicio, navegacion.rutaCompleta(inicio.id), nombre, resultados);
         return resultados;
     }
 
-    private void buscarEnArbol(Sesion sesion, BCA directorio, String ruta,
-            String nombre, List<String> resultados)
-            throws IOException {
-        if (!Permisos.puede(sesion.usuario, directorio, Permisos.poderLeer)
-                || !Permisos.puede(sesion.usuario, directorio,
-                        Permisos.poderEjecutar)) {
+    private void buscarEnArbol(Sesion sesion, BCA directorio, String ruta, String nombre, List<String> resultados) throws IOException {
+        if (!Permisos.puede(sesion.usuario, directorio, Permisos.poderLeer) || !Permisos.puede(sesion.usuario, directorio, Permisos.poderEjecutar)) {
             return;
         }
 
@@ -104,12 +96,10 @@ public class ComandosArchivos {
 
     // ----------------------- rm y rm -R -----------------------
 
-    public void rm(Sesion sesion, String rutaOPatron, boolean recursivo)
-            throws IOException {
+    public void rm(Sesion sesion, String rutaOPatron, boolean recursivo) throws IOException {
         Destino destino = separarRuta(sesion, rutaOPatron);
         BCA padre = destino.padre();
         verificarEscrituraEnDirectorio(sesion, padre);
-
         String nombre = destino.nombre();
         List<Directorios> coincidencias = new ArrayList<>();
 
@@ -140,7 +130,7 @@ public class ComandosArchivos {
         }
 
         for (Directorios entrada : coincidencias) {
-            borrarEntrada(fs.leerBCA(padre.id), entrada);
+            fs.borrarEntrada(fs.leerBCA(padre.id), entrada);
         }
     }
 
@@ -157,7 +147,6 @@ public class ComandosArchivos {
         if (entrada.tipo != BCA.directorio) {
             return;
         }
-
         verificarEscrituraEnDirectorio(sesion, entrada);
         verificarPermiso(sesion, entrada, Permisos.poderLeer);
 
@@ -165,7 +154,6 @@ public class ComandosArchivos {
             if (esEntradaEspecial(hijo.nombre)) {
                 continue;
             }
-
             if (!recursivo) {
                 throw new IOException("El directorio tiene contenido. Usa rm -R.");
             }
@@ -174,26 +162,9 @@ public class ComandosArchivos {
         }
     }
 
-    private void borrarEntrada(BCA padre, Directorios referencia)
-            throws IOException {
-        BCA entrada = fs.leerBCA(referencia.id);
-
-        if (entrada.tipo == BCA.directorio) {
-            for (Directorios hijo : fs.listarDirectorios(entrada)) {
-                if (!esEntradaEspecial(hijo.nombre)) {
-                    borrarEntrada(fs.leerBCA(entrada.id), hijo);
-                }
-            }
-        }
-
-        quitarEntrada(padre, referencia.nombre);
-        liberarEntrada(fs.leerBCA(entrada.id));
-    }
-
     // ----------------------- mv -----------------------
 
-    public void mv(Sesion sesion, String origen, String destino)
-            throws IOException {
+    public void mv(Sesion sesion, String origen, String destino) throws IOException {
         Destino entradaOrigen = separarRuta(sesion, origen);
         Destino entradaDestino = separarRuta(sesion, destino);
         validarNombre(entradaOrigen.nombre());
@@ -229,63 +200,7 @@ public class ComandosArchivos {
             verificarDestinoDeDirectorio(entrada, padreDestino);
         }
 
-        if (padreOrigen.id == padreDestino.id) {
-            List<Directorios> entradas = fs.listarDirectorios(padreOrigen);
-            for (Directorios referencia : entradas) {
-                if (referencia.nombre.equals(entradaOrigen.nombre())) {
-                    referencia.nombre = nombreDestino;
-                    break;
-                }
-            }
-            fs.guardarDirectorios(padreOrigen, entradas);
-        } else {
-            moverEntreDirectorios(entrada, entradaOrigen, padreDestino, nombreDestino);
-        }
-
-        entrada = fs.leerBCA(idOrigen);
-        entrada.nombre = nombreDestino;
-        entrada.fechaModificacion = System.currentTimeMillis();
-        fs.escribirBCA(entrada);
-    }
-
-    private void moverEntreDirectorios(BCA entrada, Destino origen, BCA padreDestino, String nombreDestino)
-            throws IOException {
-        fs.agregarDirectorio(padreDestino, entrada.id, nombreDestino);
-        boolean cambioPadre = false;
-        try {
-            if (entrada.tipo == BCA.directorio) {
-                cambiarPadre(entrada, padreDestino.id);
-                cambioPadre = true;
-            }
-            quitarEntrada(origen.padre(), origen.nombre());
-        } catch (IOException error) {
-            try {
-                if (cambioPadre) {
-                    cambiarPadre(fs.leerBCA(entrada.id), origen.padre().id);
-                }
-            } catch (IOException errorAlRestaurar) {
-                error.addSuppressed(errorAlRestaurar);
-            }
-
-            try {
-                quitarEntrada(fs.leerBCA(padreDestino.id), nombreDestino);
-            } catch (IOException errorAlRestaurar) {
-                error.addSuppressed(errorAlRestaurar);
-            }
-            throw error;
-        }
-    }
-
-    private void cambiarPadre(BCA directorio, int nuevoPadre) throws IOException {
-        List<Directorios> entradas = fs.listarDirectorios(directorio);
-        for (Directorios entrada : entradas) {
-            if (entrada.nombre.equals("..")) {
-                entrada.id = nuevoPadre;
-                fs.guardarDirectorios(directorio, entradas);
-                return;
-            }
-        }
-        throw new IOException("El directorio no tiene entrada para su padre.");
+        fs.moverEntrada(entrada, padreOrigen, entradaOrigen.nombre(), padreDestino, nombreDestino);
     }
 
     private void verificarDestinoDeDirectorio(BCA origen, BCA destino) throws IOException {
@@ -319,7 +234,6 @@ public class ComandosArchivos {
         if (fs.buscarDirectorio(padre, destino.nombre()) != -1) {
             throw new IOException("Ya existe: " + destino.nombre());
         }
-
         BCA entrada = fs.crearBCA(tipo, destino.nombre(), sesion.usuario.id, sesion.usuario.idGrupo, 6, 4);
 
         try {
@@ -329,7 +243,7 @@ public class ComandosArchivos {
             fs.agregarDirectorio(padre, entrada.id, destino.nombre());
         } catch (IOException error) {
             try {
-                liberarEntrada(fs.leerBCA(entrada.id));
+                fs.liberarEntrada(fs.leerBCA(entrada.id));
             } catch (IOException errorAlLiberar) {
                 error.addSuppressed(errorAlLiberar);
             }
@@ -337,23 +251,8 @@ public class ComandosArchivos {
         }
     }
 
-    private void quitarEntrada(BCA padre, String nombre) throws IOException {
-        List<Directorios> entradas = fs.listarDirectorios(padre);
-        if (!entradas.removeIf(entrada -> entrada.nombre.equals(nombre))) {
-            throw new IOException("No existe: " + nombre);
-        }
-        fs.guardarDirectorios(padre, entradas);
-    }
-
-    private void liberarEntrada(BCA entrada) throws IOException {
-        fs.escribirContenido(entrada, new byte[0]);
-        entrada.tipo = BCA.desocupado;
-        entrada.abierto = false;
-        fs.escribirBCA(entrada);
-    }
-
     private BCA archivoLegible(Sesion sesion, String ruta) throws IOException {
-        BCA archivo = resolver(sesion, ruta, true);
+        BCA archivo = resolver(sesion, ruta);
         if (archivo.tipo != BCA.archivo) {
             throw new IOException("No es un archivo: " + ruta);
         }
@@ -390,22 +289,21 @@ public class ComandosArchivos {
         int separador = ruta.lastIndexOf('/');
         String nombre = ruta.substring(separador + 1);
         String rutaPadre = separador < 0 ? "." : separador == 0 ? "/" : ruta.substring(0, separador);
-        BCA padre = resolver(sesion, rutaPadre, true);
+        BCA padre = resolver(sesion, rutaPadre);
         if (padre.tipo != BCA.directorio) {
             throw new IOException("No es un directorio: " + rutaPadre);
         }
         return new Destino(padre, nombre);
     }
 
-    private BCA resolver(Sesion sesion, String ruta, boolean seguirUltimoEnlace) throws IOException {
+    private BCA resolver(Sesion sesion, String ruta) throws IOException {
         if (ruta.isBlank()) {
             throw new IOException("La ruta está vacía.");
         }
-        return resolver(sesion, ruta, seguirUltimoEnlace, MAX_ENLACES);
+        return resolver(sesion, ruta, MAX_ENLACES);
     }
 
-    private BCA resolver(Sesion sesion, String ruta, boolean seguirUltimoEnlace, int enlacesRestantes)
-            throws IOException {
+    private BCA resolver(Sesion sesion, String ruta, int enlacesRestantes) throws IOException {
         int idInicial = ruta.startsWith("/") ? 0 : sesion.idDirActual;
         BCA actual = fs.leerBCA(idInicial);
         String[] partes = ruta.split("/");
@@ -426,7 +324,7 @@ public class ComandosArchivos {
             }
 
             BCA hijo = fs.leerBCA(buscarId(actual, parte));
-            if (hijo.tipo == ENLACE_SIMBOLICO && (i < partes.length - 1 || seguirUltimoEnlace)) {
+            if (hijo.tipo == ENLACE_SIMBOLICO) {
                 if (enlacesRestantes == 0) {
                     throw new IOException("Demasiados enlaces al resolver: " + ruta);
                 }
@@ -436,7 +334,7 @@ public class ComandosArchivos {
                 for (int siguiente = i + 1; siguiente < partes.length; siguiente++) {
                     destino = unirRuta(destino, partes[siguiente]);
                 }
-                return resolver(sesion, destino, seguirUltimoEnlace, enlacesRestantes - 1);
+                return resolver(sesion, destino, enlacesRestantes - 1);
             }
             actual = hijo;
         }
