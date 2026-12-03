@@ -6,7 +6,10 @@ import utils.Texto;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import modelo.seguridad.Sesion;
 
 public class SistemaArchivos {
 
@@ -16,6 +19,7 @@ public class SistemaArchivos {
     private DiscoVirtual disco;
     private Bloques supBloques;
     private MapeoBits bitmap;
+    private final Map<Sesion, Integer> archivosPorSesion = new HashMap<>();
 
     // ----------------------- FORMAT / ABRIR ------------------------------
 
@@ -114,6 +118,7 @@ public class SistemaArchivos {
             }
         }
         bitmap = MapeoBits.fromBytes(todoslosDatos, supBloques.totalBloques);
+        limpiarAperturas();
     }
 
     public void guardarMetadatos() throws IOException {
@@ -164,6 +169,52 @@ public class SistemaArchivos {
     }
 
     // ----------------------- SECCION DE BCA ------------------------------
+
+    public boolean tieneArchivoAbierto(Sesion sesion) {
+        return archivosPorSesion.containsKey(sesion);
+    }
+
+    public void registrarApertura(Sesion sesion, int id) throws IOException {
+        if (tieneArchivoAbierto(sesion)) {
+            throw new IOException("Cierra el archivo actual con q.");
+        }
+        BCA archivo = leerBCA(id);
+        archivo.aperturas++;
+        archivo.abierto = true;
+        escribirBCA(archivo);
+        archivosPorSesion.put(sesion, id);
+    }
+
+    public void registrarCierre(Sesion sesion) throws IOException {
+        Integer id = archivosPorSesion.get(sesion);
+        if (id != null) {
+            BCA archivo = leerBCA(id);
+            archivo.aperturas--;
+            archivo.abierto = archivo.aperturas > 0;
+            escribirBCA(archivo);
+            archivosPorSesion.remove(sesion);
+        }
+    }
+
+    public int contarAperturas() throws IOException {
+        int total = 0;
+        for (int id = 0; id < supBloques.totalFCB; id++) {
+            total += leerBCA(id).aperturas;
+        }
+        return total;
+    }
+
+    private void limpiarAperturas() throws IOException {
+        for (int id = 0; id < supBloques.totalFCB; id++) {
+            BCA archivo = leerBCA(id);
+            if (archivo.abierto || archivo.aperturas != 0) {
+                archivo.abierto = false;
+                archivo.aperturas = 0;
+                escribirBCA(archivo);
+            }
+        }
+        archivosPorSesion.clear();
+    }
 
     public BCA leerBCA(int id) throws IOException {
         if (id < 0 || id >= supBloques.totalFCB) {
@@ -216,6 +267,7 @@ public class SistemaArchivos {
                 bca.tamano2 = 0;
                 bca.bloqueIndice = -1;
                 bca.abierto = false;
+                bca.aperturas = 0;
                 escribirBCA(bca);
                 return bca;
             }
@@ -582,6 +634,7 @@ public class SistemaArchivos {
         escribirContenido(entrada, new byte[0]);
         entrada.tipo = BCA.desocupado;
         entrada.abierto = false;
+        entrada.aperturas = 0;
         escribirBCA(entrada);
     }
 
@@ -628,6 +681,7 @@ public class SistemaArchivos {
     }
 
     public void cerrar() throws IOException {
+        limpiarAperturas();
         guardarMetadatos();
         disco.cerrar();
     }

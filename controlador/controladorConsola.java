@@ -8,12 +8,13 @@ import modelo.fs.SistemaArchivos;
 import modelo.seguridad.Sesion;
 
 public class ControladorConsola {
+    private final SistemaArchivos fs;
     private final ComandosArchivos archivos;
     private final ComandosNavegacion navegacion;
     private final Sesion sesion;
-    private boolean mostrandoArchivo;
 
     public ControladorConsola(SistemaArchivos fs, Sesion sesion) {
+        this.fs = fs;
         this.archivos = new ComandosArchivos(fs);
         this.navegacion = new ComandosNavegacion(fs);
         this.sesion = sesion;
@@ -21,14 +22,6 @@ public class ControladorConsola {
 
     public String ejecutar(String linea) {
         String entrada = linea.strip();
-        if (mostrandoArchivo) {
-            if (entrada.equals("q")) {
-                archivos.cerrarLess(sesion);
-                mostrandoArchivo = false;
-                return "Archivo cerrado.";
-            }
-            return "Escribe q para cerrar el archivo.";
-        }
         if (entrada.isEmpty()) {
             return "";
         }
@@ -37,6 +30,12 @@ public class ControladorConsola {
         String comando = partes[0];
 
         try {
+            if (fs.tieneArchivoAbierto(sesion)
+                    && !comando.equals("q") && !comando.equals("viewFilesOpen")
+                    && !comando.equals("viewFCB") && !comando.equals("infoFS")) {
+                return "Escribe q para cerrar el archivo.";
+            }
+
             return switch (comando) {
                 case "touch" -> {
                     validarCantidad(partes, 2, "touch <archivo>");
@@ -50,8 +49,27 @@ public class ControladorConsola {
                 case "less" -> {
                     validarCantidad(partes, 2, "less <archivo>");
                     String contenido = archivos.less(sesion, partes[1]);
-                    mostrandoArchivo = true;
                     yield contenido + "\nEscribe q para cerrar.";
+                }
+                case "q" -> {
+                    validarCantidad(partes, 1, "q");
+                    if (!fs.tieneArchivoAbierto(sesion)) {
+                        yield "No hay un archivo abierto con less.";
+                    }
+                    archivos.cerrarLess(sesion);
+                    yield "Archivo cerrado.";
+                }
+                case "viewFilesOpen" -> {
+                    validarCantidad(partes, 1, "viewFilesOpen");
+                    yield "Total de aperturas: " + fs.contarAperturas();
+                }
+                case "viewFCB" -> {
+                    validarCantidad(partes, 2, "viewFCB <ruta>");
+                    yield archivos.viewFCB(sesion, partes[1]);
+                }
+                case "infoFS" -> {
+                    validarCantidad(partes, 1, "infoFS");
+                    yield fs.infoFS();
                 }
                 case "rm" -> {
                     boolean recursivo = partes.length > 1 && partes[1].equals("-R");

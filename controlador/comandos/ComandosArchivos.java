@@ -3,12 +3,12 @@ package controlador.comandos;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
-import java.util.HashMap;
+import java.time.Instant;
 import java.util.List;
-import java.util.Map;
 import java.util.regex.Pattern;
 
 import modelo.fs.BCA;
+import modelo.almacenamiento.Bloques;
 import modelo.fs.Directorios;
 import modelo.fs.SistemaArchivos;
 import modelo.seguridad.Permisos;
@@ -21,7 +21,6 @@ public class ComandosArchivos {
 
     private final SistemaArchivos fs;
     private final ComandosNavegacion navegacion;
-    private final Map<Sesion, Integer> archivosEnLess = new HashMap<>();
 
     public ComandosArchivos(SistemaArchivos fs) {
         this.fs = fs;
@@ -42,17 +41,40 @@ public class ComandosArchivos {
     // ----------------------- less -----------------------
 
     public String less(Sesion sesion, String ruta) throws IOException {
-        if (archivosEnLess.containsKey(sesion)) {
+        if (fs.tieneArchivoAbierto(sesion)) {
             throw new IOException("Cierra el archivo actual con q.");
         }
         BCA archivo = archivoLegible(sesion, ruta);
         String contenido = leerTexto(archivo);
-        archivosEnLess.put(sesion, archivo.id);
+        fs.registrarApertura(sesion, archivo.id);
         return contenido;
     }
 
-    public void cerrarLess(Sesion sesion) {
-        archivosEnLess.remove(sesion);
+    public void cerrarLess(Sesion sesion) throws IOException {
+        fs.registrarCierre(sesion);
+    }
+
+    public String viewFCB(Sesion sesion, String ruta) throws IOException {
+        BCA entrada = resolver(sesion, ruta);
+        verificarPermiso(sesion, entrada, Permisos.poderLeer);
+
+        String ubicacion = "Sin bloques asignados";
+        if (entrada.bloqueIndice != -1) {
+            String etiqueta = fs.getSupBloques().estrategia == Bloques.esIndice
+                    ? "Bloque índice" : "Primer bloque de datos";
+            ubicacion = etiqueta + " " + entrada.bloqueIndice;
+        }
+
+        return "BCA: " + entrada.id
+                + "\nNombre: " + entrada.nombre
+                + "\nPropietario (ID): " + entrada.propietario
+                + "\nGrupo (ID): " + entrada.grupo
+                + "\nPermisos de dueño y grupo: " + entrada.permDueno + entrada.permGrupo
+                + "\nCreación: " + Instant.ofEpochMilli(entrada.fechaCreacion)
+                + "\nModificación: " + Instant.ofEpochMilli(entrada.fechaModificacion)
+                + "\nTamaño: " + entrada.tamano2 + " bytes"
+                + "\nUbicación: " + ubicacion
+                + "\nEstado: " + (entrada.abierto ? "Abierto" : "Cerrado");
     }
 
     // ----------------------- whereis -----------------------
@@ -140,7 +162,7 @@ public class ComandosArchivos {
             throw new IOException("No se puede borrar la raíz ni el directorio actual.");
         }
 
-        if (archivoAbiertoEnLess(entrada.id)) {
+        if (entrada.abierto) {
             throw new IOException("El archivo está abierto: " + entrada.nombre);
         }
 
@@ -262,10 +284,6 @@ public class ComandosArchivos {
 
     private String leerTexto(BCA entrada) throws IOException {
         return new String(fs.leerContenidodelBCA(entrada), StandardCharsets.UTF_8);
-    }
-
-    private boolean archivoAbiertoEnLess(int id) {
-        return archivosEnLess.containsValue(id);
     }
 
     private int buscarId(BCA padre, String nombre) throws IOException {

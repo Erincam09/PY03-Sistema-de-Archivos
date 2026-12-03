@@ -23,6 +23,7 @@ public class BCA {
     public int tamano2;           // en bytes
     public int bloqueIndice;     // bloque que lista los bloques de datos (-1 si no tiene)
     public boolean abierto;
+    public int aperturas;        // cantidad de sesiones que tienen abierto el archivo
 
     public byte[] toBytes() {
         ByteBuffer b = ByteBuffer.allocate(tamano);
@@ -49,6 +50,7 @@ public class BCA {
         } else {
             b.put((byte) 0);
         }
+        b.putInt(aperturas);
         return b.array();
     }
 
@@ -71,6 +73,7 @@ public class BCA {
         f.tamano2 = b.getInt();
         f.bloqueIndice = b.getInt();
         f.abierto = b.get() == 1;
+        f.aperturas = b.getInt();
         return f;
     }
 
