@@ -11,7 +11,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.UUID;
 
-import javax.swing.JOptionPane;
 import javax.swing.SwingUtilities;
 
 public class myFileSystem {
@@ -30,9 +29,9 @@ public class myFileSystem {
             if (args.length == 1 && !prueba) {
                 try {
                     controlador.abrir(Path.of(args[0]), ventana::pedirDato);
+                    ventana.actualizarPromptInicial();
                 } catch (IOException | IllegalArgumentException error) {
-                    JOptionPane.showMessageDialog(ventana, error.getMessage(),
-                            "Error al abrir el disco", JOptionPane.ERROR_MESSAGE);
+                    ventana.mostrarError("Error al abrir el disco", error.getMessage());
                 }
             }
         });

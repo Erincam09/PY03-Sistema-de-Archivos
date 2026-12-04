@@ -53,9 +53,6 @@ public class SistemaArchivos {
     public void format(String ruta, int tamanoBytes, int tamBloque, int totalFCB, int estrategia, String nombreVolumen) throws IOException {
 
         // Validaciones de lo que el usuario configura
-        if (tamBloque != 512 && tamBloque != 1024 && tamBloque != 2048) {
-            throw new IOException("Tamano de bloque invalido (use 512, 1024 o 2048)");
-        }
         if (estrategia < Bloques.esSecuencial || estrategia > Bloques.esIndice) {
             throw new IOException("Estrategia invalida (1=secuencial, 2=lista, 3=indice)");
         }
@@ -66,25 +63,11 @@ public class SistemaArchivos {
             throw new IOException("Nombre de volumen muy largo");
         }
 
+        supBloques = distribuirBloques(tamanoBytes, tamBloque, totalFCB);
         tamanoBloque = tamBloque;
-
-        // Se calcula el layout del disco
-        supBloques = new Bloques();
-        supBloques.tamanoBloque = tamanoBloque;
-        supBloques.totalBloques = tamanoBytes / tamanoBloque;
-        supBloques.inicioBitmap = 2;
-        supBloques.bloquesBitmap = (supBloques.totalBloques + tamanoBloque * 8 - 1) / (tamanoBloque * 8);
-        supBloques.inicioFCB = supBloques.inicioBitmap + supBloques.bloquesBitmap;
-        supBloques.totalFCB = totalFCB;
-        supBloques.bloquesFCB = (totalFCB * BCA.tamano + tamanoBloque - 1) / tamanoBloque;
-        supBloques.inicioDatos = supBloques.inicioFCB + supBloques.bloquesFCB;
         supBloques.estrategia = estrategia;
         supBloques.fechaCreacion = System.currentTimeMillis();
         supBloques.nombreVolumen = nombreVolumen;
-
-        if (supBloques.totalBloques < supBloques.inicioDatos + 20) {
-            throw new IOException("Disco demasiado pequeno para esa configuracion");
-        }
 
         disco = DiscoVirtual.crear(ruta, tamanoBytes, tamanoBloque);
 
@@ -119,6 +102,31 @@ public class SistemaArchivos {
         crearDirectorio("root", userID, 0, 0, 7, 0);
 
         guardarMetadatos();
+    }
+
+    public static void validarCapacidad(int capacidad, int bloque, int cantidadBCA) throws IOException {
+        distribuirBloques(capacidad, bloque, cantidadBCA);
+    }
+
+    private static Bloques distribuirBloques(int capacidad, int bloque, int cantidadBCA)
+            throws IOException {
+        if (bloque < BCA.tamano) {
+            throw new IOException("El tamaño de bloque debe ser de al menos " + BCA.tamano + " bytes.");
+        }
+        Bloques distribucion = new Bloques();
+        distribucion.tamanoBloque = bloque;
+        distribucion.totalBloques = capacidad / bloque;
+        distribucion.inicioBitmap = 2;
+        long bitsPorBloque = (long) bloque * Byte.SIZE;
+        distribucion.bloquesBitmap = (int) ((distribucion.totalBloques + bitsPorBloque - 1) / bitsPorBloque);
+        distribucion.inicioFCB = distribucion.inicioBitmap + distribucion.bloquesBitmap;
+        distribucion.totalFCB = cantidadBCA;
+        distribucion.bloquesFCB = (int) ((cantidadBCA * (long) BCA.tamano + bloque - 1) / bloque);
+        distribucion.inicioDatos = distribucion.inicioFCB + distribucion.bloquesFCB;
+        if (distribucion.totalBloques < distribucion.inicioDatos + 20) {
+            throw new IOException("La capacidad es insuficiente para esa configuración.");
+        }
+        return distribucion;
     }
 
     public void abrir(String ruta) throws IOException {
@@ -274,8 +282,11 @@ public class SistemaArchivos {
 
         byte[] bloqueDatos = disco.leerBloque(bloque);
         byte[] bcaBytes = new byte[BCA.tamano];
-        for (int i = 0; i < BCA.tamano; i++) {
-            bcaBytes[i] = bloqueDatos[desp + i];
+        int primeraParte = Math.min(BCA.tamano, tamanoBloque - desp);
+        System.arraycopy(bloqueDatos, desp, bcaBytes, 0, primeraParte);
+        if (primeraParte < BCA.tamano) {
+            byte[] bloqueSiguiente = disco.leerBloque(bloque + 1);
+            System.arraycopy(bloqueSiguiente, 0, bcaBytes, primeraParte, BCA.tamano - primeraParte);
         }
         return BCA.fromBytes(bcaBytes);
     }
@@ -291,10 +302,14 @@ public class SistemaArchivos {
 
         byte[] bloqueDatos = disco.leerBloque(bloque);
         byte[] bcaBytes = bca.toBytes();
-        for (int i = 0; i < BCA.tamano; i++) {
-            bloqueDatos[desp + i] = bcaBytes[i];
-        }
+        int primeraParte = Math.min(BCA.tamano, tamanoBloque - desp);
+        System.arraycopy(bcaBytes, 0, bloqueDatos, desp, primeraParte);
         disco.escribirBloque(bloque, bloqueDatos);
+        if (primeraParte < BCA.tamano) {
+            byte[] bloqueSiguiente = disco.leerBloque(bloque + 1);
+            System.arraycopy(bcaBytes, primeraParte, bloqueSiguiente, 0, BCA.tamano - primeraParte);
+            disco.escribirBloque(bloque + 1, bloqueSiguiente);
+        }
     }
 
     // Busca un BCA libre y lo llena

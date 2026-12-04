@@ -3,6 +3,7 @@ package controlador;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.function.BiFunction;
 
 import controlador.comandos.ComandosArchivos;
@@ -19,12 +20,39 @@ public class ControladorConsola {
     private ComandosSeguridad seguridad;
     private TablaUsuarios usuarios;
     private Sesion sesion;
+    private FormatoTerminal formato;
 
     public ControladorConsola() {
     }
 
     public ControladorConsola(SistemaArchivos fs, TablaUsuarios usuarios, Sesion sesion) {
         montar(fs, usuarios, sesion);
+    }
+
+    public String prompt() {
+        if (configurandoDisco()) {
+            return "format: ";
+        }
+        if (fs == null) {
+            return "fs: ";
+        }
+        return sesion.usuario.nombreUsuario + "@" + fs.getSupBloques().nombreVolumen + ": ";
+    }
+
+    public boolean configurandoDisco() {
+        return formato != null;
+    }
+
+    public boolean pideClaveFormato() {
+        return formato != null && formato.pideClave();
+    }
+
+    public List<String> opcionesFormato() {
+        return formato == null ? List.of() : formato.opciones();
+    }
+
+    public int opcionInicialFormato() {
+        return formato.predeterminada() - 1;
     }
 
     public ControladorConsola nuevaTerminal() throws IOException {
@@ -50,6 +78,9 @@ public class ControladorConsola {
 
     public String ejecutar(String linea, BiFunction<String, Boolean, String> pedir) {
         String entrada = linea.strip();
+        if (configurandoDisco()) {
+            return continuarFormato(entrada, pedir);
+        }
         if (entrada.isEmpty()) {
             return "";
         }
@@ -60,7 +91,11 @@ public class ControladorConsola {
         try {
             if (comando.equals("format")) {
                 validarCantidad(partes, 1, "format");
-                return formatear(pedir);
+                if (fs != null) {
+                    return "Ya hay un disco abierto. Inicia otra consola para crear un disco.";
+                }
+                formato = new FormatoTerminal();
+                return "Crear disco. Pulsa Esc para cancelar.\n" + formato.pregunta();
             }
             if (fs == null) {
                 return "Escribe format para crear un disco.";
@@ -212,23 +247,34 @@ public class ControladorConsola {
         }
     }
 
-    private String formatear(BiFunction<String, Boolean, String> pedir) throws IOException {
-        if (fs != null) {
-            return "Ya hay un disco abierto. Inicia otra consola para crear un disco.";
+    private String continuarFormato(String entrada, BiFunction<String, Boolean, String> pedir) {
+        if (entrada.equals("cancelar")) {
+            formato = null;
+            return "Formato cancelado.";
         }
-        String nombreArchivo = solicitar(pedir, "Ruta del nuevo disco (.fs)", false);
-        Path ruta = Path.of(nombreArchivo.endsWith(".fs") ? nombreArchivo : nombreArchivo + ".fs");
-        int capacidad = Integer.parseInt(solicitar(pedir, "Capacidad en bytes (por ejemplo, 1048576)", false));
-        int bloque = Integer.parseInt(solicitar(pedir, "Tamaño de bloque en bytes (512, 1024 o 2048)", false));
-        int cantidadBCA = Integer.parseInt(solicitar(pedir, "Cantidad de BCA (16 a 1024)", false));
-        int estrategia = Integer.parseInt(solicitar(pedir, "Asignación (1 secuencial, 2 lista, 3 índice)", false));
-        String volumen = solicitar(pedir, "Nombre del volumen", false);
-        String clave = claveNueva(pedir);
+        try {
+            formato.aceptar(entrada);
+            if (!formato.pideClave()) {
+                return formato.pregunta();
+            }
 
+            String clave = claveNueva(pedir);
+            var datos = formato.configuracion();
+            formato = null;
+            return formatear(datos, clave);
+        } catch (IOException | IllegalArgumentException error) {
+            String pregunta = formato == null ? "" : "\n" + formato.pregunta();
+            return "Error: " + error.getMessage() + pregunta;
+        }
+    }
+
+    private String formatear(FormatoTerminal.Configuracion datos, String clave) throws IOException {
+        Path ruta = datos.ruta();
         Files.createFile(ruta);
         SistemaArchivos nuevo = new SistemaArchivos();
         try {
-            nuevo.format(ruta.toString(), capacidad, bloque, cantidadBCA, estrategia, volumen);
+            nuevo.format(ruta.toString(), datos.capacidad(), datos.bloque(), datos.cantidadBCA(),
+                    datos.estrategia(), datos.volumen());
             TablaUsuarios usuarios = new TablaUsuarios(nuevo);
             usuarios.iniciar(clave);
             montar(nuevo, usuarios, new Sesion(usuarios.buscarUsuario("root")));

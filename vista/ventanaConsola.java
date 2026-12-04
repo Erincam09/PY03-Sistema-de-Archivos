@@ -10,13 +10,13 @@ import java.awt.FlowLayout;
 import java.awt.Font;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
+import java.awt.GraphicsConfiguration;
 import java.awt.Insets;
 import java.awt.Point;
 import java.awt.Rectangle;
 import java.awt.RenderingHints;
+import java.awt.Toolkit;
 import java.awt.event.ActionEvent;
-import java.awt.event.FocusAdapter;
-import java.awt.event.FocusEvent;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.awt.event.WindowAdapter;
@@ -31,9 +31,9 @@ import javax.swing.Box;
 import javax.swing.BoxLayout;
 import javax.swing.JButton;
 import javax.swing.JComponent;
+import javax.swing.JDialog;
 import javax.swing.JFrame;
 import javax.swing.JLabel;
-import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.JPasswordField;
 import javax.swing.JScrollPane;
@@ -41,9 +41,9 @@ import javax.swing.JTextArea;
 import javax.swing.JTextField;
 import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
-import javax.swing.border.Border;
 import javax.swing.border.EmptyBorder;
 import javax.swing.plaf.basic.BasicScrollBarUI;
+import javax.swing.text.DefaultEditorKit;
 
 public class VentanaConsola extends JFrame {
 
@@ -69,6 +69,7 @@ public class VentanaConsola extends JFrame {
         }
     };
     private Terminal activa;
+    private Rectangle limitesRestaurados;
     private int siguienteTerminal = 1;
 
     public VentanaConsola(ControladorConsola controlador) {
@@ -121,7 +122,7 @@ public class VentanaConsola extends JFrame {
             try {
                 agregarTerminal(activa.controlador.nuevaTerminal());
             } catch (IOException error) {
-                JOptionPane.showMessageDialog(this, error.getMessage());
+                mostrarError("No se pudo abrir la terminal", error.getMessage());
             }
         });
 
@@ -223,7 +224,7 @@ public class VentanaConsola extends JFrame {
             }
             return true;
         } catch (IOException error) {
-            JOptionPane.showMessageDialog(this, error.getMessage());
+            mostrarError("No se pudo cerrar la terminal", error.getMessage());
             return false;
         }
     }
@@ -233,9 +234,10 @@ public class VentanaConsola extends JFrame {
         private final String nombre;
         private final JPanel pestana = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
         private final JScrollPane desplazamiento;
-        private final JTextField entrada;
+        private final EntradaTerminal historial = new EntradaTerminal(ACENTO);
         private final JTextArea editor;
         private final AbstractAction salirNota;
+        private int opcionFormato;
 
         private Terminal(ControladorConsola controlador, String nombre) {
             super(new BorderLayout(0, 8));
@@ -253,41 +255,19 @@ public class VentanaConsola extends JFrame {
             pestana.add(titulo);
             pestana.add(cerrar);
 
-            JTextArea historial = new JTextArea(22, 70);
-            historial.setEditable(false);
+            historial.setCaretColor(ACENTO);
+            historial.getAccessibleContext().setAccessibleName("Terminal");
             historial.setBackground(SUPERFICIE);
             historial.setForeground(TEXTO);
             historial.setFont(FUENTE_CONSOLA);
             historial.setSelectionColor(SELECCION);
             historial.setSelectedTextColor(TEXTO);
             historial.setMargin(new Insets(14, 16, 14, 16));
-            historial.setLineWrap(true);
-            historial.setWrapStyleWord(true);
 
             desplazamiento = new JScrollPane(historial);
             desplazamiento.setBorder(BorderFactory.createLineBorder(BORDE));
             desplazamiento.getVerticalScrollBar().setUI(new BarraConsolaUI());
             desplazamiento.getVerticalScrollBar().setPreferredSize(new Dimension(12, 0));
-
-            JLabel indicador = new JLabel("›");
-            indicador.setForeground(ACENTO);
-            indicador.setFont(FUENTE_CONSOLA.deriveFont(Font.BOLD, 22f));
-
-            entrada = new JTextField();
-            entrada.setFont(FUENTE_CONSOLA);
-            entrada.setBackground(SUPERFICIE);
-            entrada.setForeground(TEXTO);
-            entrada.setCaretColor(ACENTO);
-            entrada.setSelectionColor(SELECCION);
-            entrada.setSelectedTextColor(TEXTO);
-            entrada.setBorder(new EmptyBorder(10, 0, 10, 0));
-            entrada.getAccessibleContext().setAccessibleName("Escribe un comando");
-
-            JPanel barraComando = new JPanel(new BorderLayout(10, 0));
-            barraComando.setBackground(SUPERFICIE);
-            barraComando.setBorder(bordeEntrada(BORDE));
-            barraComando.add(indicador, BorderLayout.WEST);
-            barraComando.add(entrada, BorderLayout.CENTER);
 
             JLabel archivoNota = new JLabel();
             archivoNota.setForeground(TEXTO);
@@ -313,10 +293,7 @@ public class VentanaConsola extends JFrame {
             barraNota.add(archivoNota, BorderLayout.CENTER);
             barraNota.add(accionesNota, BorderLayout.EAST);
 
-            CardLayout modosBarra = new CardLayout();
-            JPanel barraInferior = new JPanel(modosBarra);
-            barraInferior.add(barraComando, "consola");
-            barraInferior.add(barraNota, "editor");
+            barraNota.setVisible(false);
 
             editor = new JTextArea();
             editor.setFont(FUENTE_CONSOLA);
@@ -333,87 +310,149 @@ public class VentanaConsola extends JFrame {
             salirNota = new AbstractAction() {
                 @Override
                 public void actionPerformed(ActionEvent evento) {
-                    int opcion = JOptionPane.showConfirmDialog(VentanaConsola.this,
-                            "¿Quieres guardar los cambios?", "note",
-                            JOptionPane.YES_NO_CANCEL_OPTION);
-                    if (opcion != JOptionPane.YES_OPTION && opcion != JOptionPane.NO_OPTION) {
+                    int opcion = mostrarDialogo("Cerrar note", "¿Quieres guardar los cambios?",
+                            null, "Guardar", "Descartar", "Cancelar");
+                    if (opcion != 0 && opcion != 1) {
                         return;
                     }
-                    boolean guardar = opcion == JOptionPane.YES_OPTION;
+                    boolean guardar = opcion == 0;
                     try {
                         controlador.cerrarNota(editor.getText(), guardar);
                     } catch (IOException error) {
-                        JOptionPane.showMessageDialog(VentanaConsola.this, error.getMessage(),
-                                "Error al cerrar note", JOptionPane.ERROR_MESSAGE);
+                        mostrarError("Error al cerrar note", error.getMessage());
                         return;
                     }
                     desplazamiento.setViewportView(historial);
-                    modosBarra.show(barraInferior, "consola");
-                    historial.append(guardar ? "Archivo guardado.\n\n" : "Edición descartada.\n\n");
-                    historial.setCaretPosition(historial.getDocument().getLength());
-                    entrada.requestFocusInWindow();
+                    barraNota.setVisible(false);
+                    historial.mostrar(guardar ? "Archivo guardado.\n\n" : "Edición descartada.\n\n");
+                    historial.mostrarPrompt(controlador.prompt());
+                    historial.requestFocusInWindow();
                 }
             };
             editor.getInputMap().put(KeyStroke.getKeyStroke("ctrl X"), "salirNota");
             editor.getActionMap().put("salirNota", salirNota);
             botonSalirNota.addActionListener(salirNota);
 
-            entrada.addFocusListener(new FocusAdapter() {
+            historial.getInputMap().put(KeyStroke.getKeyStroke("ENTER"), "ejecutarComando");
+            historial.getActionMap().put("ejecutarComando", new AbstractAction() {
                 @Override
-                public void focusGained(FocusEvent evento) {
-                    barraComando.setBorder(bordeEntrada(ACENTO));
-                }
-
-                @Override
-                public void focusLost(FocusEvent evento) {
-                    barraComando.setBorder(bordeEntrada(BORDE));
+                public void actionPerformed(ActionEvent evento) {
+                    ejecutarComando(archivoNota, barraNota);
                 }
             });
-
-            entrada.addActionListener(evento -> {
-                String linea = entrada.getText().trim();
-                entrada.setText("");
-
-                if (linea.isEmpty()) {
-                    return;
-                }
-
-                if (linea.equals("clear")) {
-                    historial.setText("");
-                    return;
-                }
-                if (linea.equals("exit")) {
-                    cerrarTerminal(this);
-                    return;
-                }
-
-                String comando = linea.split("\\s+", 2)[0];
-                if (comando.equals("note")) {
-                    String ruta = linea.substring(comando.length()).strip();
-                    historial.append("> " + linea + "\n");
-                    try {
-                        editor.setText(controlador.abrirNota(ruta));
-                        editor.setCaretPosition(0);
-                        desplazamiento.setViewportView(editor);
-                        archivoNota.setText(ruta);
-                        archivoNota.setToolTipText(ruta);
-                        modosBarra.show(barraInferior, "editor");
-                        editor.requestFocusInWindow();
-                    } catch (IOException error) {
-                        historial.append("Error: " + error.getMessage() + "\n\n");
-                        historial.setCaretPosition(historial.getDocument().getLength());
+            vincularFlecha("UP", DefaultEditorKit.upAction, -1);
+            vincularFlecha("DOWN", DefaultEditorKit.downAction, 1);
+            historial.getInputMap().put(KeyStroke.getKeyStroke("ESCAPE"), "cancelarFormato");
+            historial.getActionMap().put("cancelarFormato", new AbstractAction() {
+                @Override
+                public void actionPerformed(ActionEvent evento) {
+                    if (controlador.configurandoDisco()) {
+                        responderFormato("cancelar");
                     }
-                    return;
                 }
-                boolean pideClave = comando.equals("su") || comando.equals("passwd")
-                        || comando.equals("useradd") || comando.equals("format");
-                historial.append("> " + (pideClave ? comando : linea) + "\n");
-                historial.append(controlador.ejecutar(linea, VentanaConsola.this::pedirDato) + "\n\n");
-                historial.setCaretPosition(historial.getDocument().getLength());
             });
 
+            historial.mostrarPrompt(controlador.prompt());
             add(desplazamiento, BorderLayout.CENTER);
-            add(barraInferior, BorderLayout.SOUTH);
+            add(barraNota, BorderLayout.SOUTH);
+        }
+
+        private void ejecutarComando(JLabel archivoNota, JPanel barraNota) {
+            String linea = historial.comando();
+            if (controlador.configurandoDisco()) {
+                responderFormato(linea);
+                return;
+            }
+            if (linea.isEmpty()) {
+                historial.confirmarComando("");
+                historial.mostrarPrompt(controlador.prompt());
+                return;
+            }
+            if (linea.equals("clear")) {
+                historial.limpiar();
+                historial.mostrarPrompt(controlador.prompt());
+                return;
+            }
+            if (linea.equals("exit")) {
+                cerrarTerminal(this);
+                return;
+            }
+
+            String comando = linea.split("\\s+", 2)[0];
+            if (comando.equals("note")) {
+                String ruta = linea.substring(comando.length()).strip();
+                historial.confirmarComando(linea);
+                try {
+                    editor.setText(controlador.abrirNota(ruta));
+                    editor.setCaretPosition(0);
+                    desplazamiento.setViewportView(editor);
+                    archivoNota.setText(ruta);
+                    archivoNota.setToolTipText(ruta);
+                    barraNota.setVisible(true);
+                    editor.requestFocusInWindow();
+                } catch (IOException error) {
+                    historial.mostrar("Error: " + error.getMessage() + "\n\n");
+                    historial.mostrarPrompt(controlador.prompt());
+                }
+                return;
+            }
+            boolean pideClave = comando.equals("su") || comando.equals("passwd")
+                    || comando.equals("useradd") || comando.equals("format");
+            historial.confirmarComando(pideClave ? comando : linea);
+            String tituloDialogo = switch (comando) {
+                case "useradd" -> "Crear usuario";
+                case "su" -> "Cambiar de usuario";
+                case "passwd" -> "Cambiar contraseña";
+                default -> "Sistema de archivos";
+            };
+            historial.mostrar(controlador.ejecutar(linea,
+                    (mensaje, oculta) -> pedirDato(tituloDialogo, mensaje, oculta)) + "\n\n");
+            mostrarEntrada();
+        }
+
+        private void responderFormato(String linea) {
+            List<String> opciones = controlador.opcionesFormato();
+            if (!opciones.isEmpty()) {
+                historial.cerrarMenu();
+                if (!linea.equals("cancelar")) {
+                    historial.mostrar("  › " + opciones.get(opcionFormato) + "\n");
+                    linea = Integer.toString(opcionFormato + 1);
+                }
+            } else {
+                historial.confirmarComando(controlador.pideClaveFormato() && !linea.equals("cancelar")
+                        ? "" : linea);
+            }
+
+            historial.mostrar(controlador.ejecutar(linea,
+                    (mensaje, oculta) -> pedirDato("Crear disco", mensaje, oculta)) + "\n\n");
+            mostrarEntrada();
+        }
+
+        private void mostrarEntrada() {
+            List<String> opciones = controlador.opcionesFormato();
+            if (opciones.isEmpty()) {
+                historial.mostrarPrompt(controlador.prompt());
+            } else {
+                opcionFormato = controlador.opcionInicialFormato();
+                historial.mostrarMenu(opciones, opcionFormato);
+            }
+        }
+
+        private void vincularFlecha(String tecla, String accionNormal, int direccion) {
+            String accion = "formato" + tecla;
+            historial.getInputMap().put(KeyStroke.getKeyStroke(tecla), accion);
+            historial.getActionMap().put(accion, new AbstractAction() {
+                @Override
+                public void actionPerformed(ActionEvent evento) {
+                    List<String> opciones = controlador.opcionesFormato();
+                    if (opciones.isEmpty()) {
+                        historial.getActionMap().get(accionNormal).actionPerformed(evento);
+                    } else {
+                        opcionFormato = Math.floorMod(opcionFormato + direccion, opciones.size());
+                        historial.mostrarMenu(opciones, opcionFormato);
+                    }
+                }
+            });
         }
 
         private boolean terminarEdicion() {
@@ -427,26 +466,127 @@ public class VentanaConsola extends JFrame {
             if (desplazamiento.getViewport().getView() == editor) {
                 editor.requestFocusInWindow();
             } else {
-                entrada.requestFocusInWindow();
+                historial.requestFocusInWindow();
             }
         }
     }
 
+    public void actualizarPromptInicial() {
+        activa.historial.limpiar();
+        activa.historial.mostrarPrompt(activa.controlador.prompt());
+    }
+
     public String pedirDato(String mensaje, boolean oculta) {
-        if (!oculta) {
-            return JOptionPane.showInputDialog(this, mensaje);
+        return pedirDato("Iniciar sesión", mensaje, oculta);
+    }
+
+    private String pedirDato(String titulo, String mensaje, boolean oculta) {
+        JTextField campo = oculta ? new JPasswordField() : new JTextField();
+        campo.setBackground(SUPERFICIE);
+        campo.setForeground(TEXTO);
+        campo.setCaretColor(ACENTO);
+        campo.setSelectionColor(SELECCION);
+        campo.setSelectedTextColor(TEXTO);
+        campo.setFont(FUENTE_CONSOLA);
+        campo.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createLineBorder(BORDE), new EmptyBorder(9, 10, 9, 10)
+        ));
+        campo.getAccessibleContext().setAccessibleName(mensaje);
+
+        boolean confirmado = mostrarDialogo(titulo, mensaje, campo, "Continuar", "Cancelar") == 0;
+        if (campo instanceof JPasswordField contrasena) {
+            char[] clave = contrasena.getPassword();
+            contrasena.setText("");
+            try {
+                return confirmado ? new String(clave) : null;
+            } finally {
+                Arrays.fill(clave, '\0');
+            }
+        }
+        return confirmado ? campo.getText() : null;
+    }
+
+    public void mostrarError(String titulo, String mensaje) {
+        mostrarDialogo(titulo, mensaje, null, "Aceptar");
+    }
+
+    private int mostrarDialogo(String titulo, String mensaje, JTextField campo, String... opciones) {
+        JDialog dialogo = new JDialog(this, titulo, true);
+        dialogo.setUndecorated(true);
+        dialogo.setDefaultCloseOperation(JDialog.DISPOSE_ON_CLOSE);
+
+        JLabel encabezado = new JLabel(titulo);
+        encabezado.setForeground(TEXTO);
+        encabezado.setFont(new Font(Font.SANS_SERIF, Font.BOLD, 19));
+
+        JTextArea descripcion = new JTextArea(mensaje);
+        descripcion.setEditable(false);
+        descripcion.setFocusable(false);
+        descripcion.setOpaque(false);
+        descripcion.setForeground(TEXTO);
+        descripcion.setFont(new Font(Font.SANS_SERIF, Font.PLAIN, 14));
+        descripcion.setLineWrap(true);
+        descripcion.setWrapStyleWord(true);
+        descripcion.setSize(360, Short.MAX_VALUE);
+        descripcion.setPreferredSize(new Dimension(360, descripcion.getPreferredSize().height));
+
+        JPanel cuerpo = new JPanel(new BorderLayout(0, 10));
+        cuerpo.setOpaque(false);
+        cuerpo.add(descripcion, BorderLayout.CENTER);
+        if (campo != null) {
+            cuerpo.add(campo, BorderLayout.SOUTH);
         }
 
-        JPasswordField campo = new JPasswordField(20);
-        int opcion = JOptionPane.showConfirmDialog(this, campo, mensaje,
-                JOptionPane.OK_CANCEL_OPTION, JOptionPane.PLAIN_MESSAGE);
-        char[] clave = campo.getPassword();
-        campo.setText("");
-        try {
-            return opcion == JOptionPane.OK_OPTION ? new String(clave) : null;
-        } finally {
-            Arrays.fill(clave, '\0');
+        int[] respuesta = {-1};
+        JPanel acciones = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
+        acciones.setOpaque(false);
+        for (int i = opciones.length - 1; i >= 0; i--) {
+            int indice = i;
+            JButton boton = crearBoton(opciones[i], opciones[i]);
+            boton.addActionListener(evento -> {
+                respuesta[0] = indice;
+                dialogo.dispose();
+            });
+            acciones.add(boton);
+            if (i == 0) {
+                boton.setForeground(ACENTO);
+                dialogo.getRootPane().setDefaultButton(boton);
+            }
         }
+        if (campo != null) {
+            campo.addActionListener(evento -> dialogo.getRootPane().getDefaultButton().doClick());
+        }
+
+        JPanel tarjeta = new JPanel(new BorderLayout(0, 16));
+        tarjeta.setBackground(FONDO);
+        tarjeta.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createLineBorder(BORDE),
+                new EmptyBorder(19, 20, 17, 20)
+        ));
+        tarjeta.add(encabezado, BorderLayout.NORTH);
+        tarjeta.add(cuerpo, BorderLayout.CENTER);
+        tarjeta.add(acciones, BorderLayout.SOUTH);
+        dialogo.setContentPane(tarjeta);
+        dialogo.getRootPane().getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW)
+                .put(KeyStroke.getKeyStroke("ESCAPE"), "cancelar");
+        dialogo.getRootPane().getActionMap().put("cancelar", new AbstractAction() {
+            @Override
+            public void actionPerformed(ActionEvent evento) {
+                dialogo.dispose();
+            }
+        });
+
+        dialogo.pack();
+        dialogo.setLocationRelativeTo(this);
+        SwingUtilities.invokeLater(() -> {
+            if (campo != null) {
+                campo.requestFocusInWindow();
+            } else {
+                dialogo.getRootPane().getDefaultButton().requestFocusInWindow();
+            }
+        });
+        dialogo.setVisible(true);
+        return respuesta[0];
     }
 
     private JPanel crearEncabezado() {
@@ -454,26 +594,27 @@ public class VentanaConsola extends JFrame {
         titulo.setForeground(TEXTO);
         titulo.setFont(new Font(Font.SANS_SERIF, Font.BOLD, 18));
 
-        JButton configuracion = crearBoton("Configuración", "Configuración");
-        configuracion.setEnabled(false);
-
         JButton minimizar = crearBoton("−", "Minimizar");
         minimizar.addActionListener(evento -> setState(JFrame.ICONIFIED));
+
+        JButton maximizar = crearBoton("□", "Maximizar");
+        maximizar.addActionListener(evento -> alternarMaximizado(maximizar));
 
         JButton cerrar = crearBoton("×", "Cerrar");
         cerrar.addActionListener(evento ->
                 dispatchEvent(new WindowEvent(this, WindowEvent.WINDOW_CLOSING)));
 
-        for (JButton boton : new JButton[]{minimizar, cerrar}) {
+        for (JButton boton : new JButton[]{minimizar, maximizar, cerrar}) {
             boton.setPreferredSize(new Dimension(34, 32));
             boton.setFont(boton.getFont().deriveFont(Font.BOLD, 16f));
             boton.setBorder(new EmptyBorder(0, 0, 0, 0));
         }
+        maximizar.setFont(maximizar.getFont().deriveFont(Font.PLAIN, 12f));
 
         JPanel acciones = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
         acciones.setOpaque(false);
-        acciones.add(configuracion);
         acciones.add(minimizar);
+        acciones.add(maximizar);
         acciones.add(cerrar);
 
         JPanel encabezado = new JPanel(new BorderLayout(12, 0));
@@ -490,8 +631,15 @@ public class VentanaConsola extends JFrame {
             private Point origenVentana;
 
             @Override
+            public void mouseClicked(MouseEvent evento) {
+                if (SwingUtilities.isLeftMouseButton(evento) && evento.getClickCount() == 2) {
+                    alternarMaximizado(maximizar);
+                }
+            }
+
+            @Override
             public void mousePressed(MouseEvent evento) {
-                if (SwingUtilities.isLeftMouseButton(evento)) {
+                if (SwingUtilities.isLeftMouseButton(evento) && limitesRestaurados == null) {
                     origenRaton = evento.getLocationOnScreen();
                     origenVentana = getLocation();
                 }
@@ -526,6 +674,27 @@ public class VentanaConsola extends JFrame {
         return encabezado;
     }
 
+    private void alternarMaximizado(JButton boton) {
+        if (limitesRestaurados == null) {
+            limitesRestaurados = getBounds();
+            GraphicsConfiguration pantalla = getGraphicsConfiguration();
+            Rectangle area = pantalla.getBounds();
+            Insets margenes = Toolkit.getDefaultToolkit().getScreenInsets(pantalla);
+            setBounds(area.x + margenes.left, area.y + margenes.top,
+                    area.width - margenes.left - margenes.right,
+                    area.height - margenes.top - margenes.bottom);
+        } else {
+            setBounds(limitesRestaurados);
+            limitesRestaurados = null;
+        }
+
+        boolean maximizada = limitesRestaurados != null;
+        String accion = maximizada ? "Restaurar tamaño" : "Maximizar";
+        boton.setText(maximizada ? "❐" : "□");
+        boton.setToolTipText(accion);
+        boton.getAccessibleContext().setAccessibleName(accion);
+    }
+
     private JButton crearBoton(String texto, String nombre) {
         JButton boton = new JButton(texto);
         boton.setFont(new Font(Font.SANS_SERIF, Font.PLAIN, 13));
@@ -538,13 +707,6 @@ public class VentanaConsola extends JFrame {
                 new EmptyBorder(6, 11, 6, 11)
         ));
         return boton;
-    }
-
-    private Border bordeEntrada(Color color) {
-        return BorderFactory.createCompoundBorder(
-                BorderFactory.createLineBorder(color),
-                new EmptyBorder(0, 14, 0, 14)
-        );
     }
 
     private static final class BarraConsolaUI extends BasicScrollBarUI {
