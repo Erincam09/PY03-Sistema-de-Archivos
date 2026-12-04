@@ -17,6 +17,7 @@ public class ControladorConsola {
     private ComandosArchivos archivos;
     private ComandosNavegacion navegacion;
     private ComandosSeguridad seguridad;
+    private TablaUsuarios usuarios;
     private Sesion sesion;
 
     public ControladorConsola() {
@@ -24,6 +25,13 @@ public class ControladorConsola {
 
     public ControladorConsola(SistemaArchivos fs, TablaUsuarios usuarios, Sesion sesion) {
         montar(fs, usuarios, sesion);
+    }
+
+    public ControladorConsola nuevaTerminal() throws IOException {
+        if (fs == null) {
+            throw new IOException("Crea o abre un disco antes de agregar otra terminal.");
+        }
+        return new ControladorConsola(fs, usuarios, new Sesion(sesion.usuario));
     }
 
     public String abrirNota(String ruta) throws IOException {
@@ -94,7 +102,8 @@ public class ControladorConsola {
                     if (nueva == null) {
                         yield "Usuario o contraseña incorrectos.";
                     }
-                    sesion = nueva;
+                    sesion.usuario = nueva.usuario;
+                    sesion.idDirActual = nueva.idDirActual;
                     yield navegacion.whoami(sesion);
                 }
                 case "chmod" -> {
@@ -259,15 +268,17 @@ public class ControladorConsola {
 
     private void montar(SistemaArchivos sistema, TablaUsuarios usuarios, Sesion inicio) {
         fs = sistema;
+        this.usuarios = usuarios;
         archivos = new ComandosArchivos(sistema);
         navegacion = new ComandosNavegacion(sistema);
         seguridad = new ComandosSeguridad(sistema, usuarios);
         sesion = inicio;
+        fs.registrarSesion(sesion);
     }
 
     public void cerrar() throws IOException {
         if (fs != null) {
-            fs.cerrar();
+            fs.cerrarSesion(sesion);
             fs = null;
         }
     }

@@ -9,8 +9,10 @@ import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import modelo.seguridad.Sesion;
 
 public class SistemaArchivos {
@@ -22,6 +24,29 @@ public class SistemaArchivos {
     private Bloques supBloques;
     private MapeoBits bitmap;
     private final Map<Sesion, Integer> archivosPorSesion = new HashMap<>();
+    private final Set<Sesion> sesionesEditando = new HashSet<>();
+    private final Set<Sesion> sesiones = new HashSet<>();
+
+    public void registrarSesion(Sesion sesion) {
+        sesiones.add(sesion);
+    }
+
+    public void cerrarSesion(Sesion sesion) throws IOException {
+        registrarCierre(sesion);
+        if (sesiones.size() == 1 && sesiones.contains(sesion)) {
+            cerrar();
+        }
+        sesiones.remove(sesion);
+    }
+
+    public boolean directorioEnUso(int id) {
+        for (Sesion sesion : sesiones) {
+            if (sesion.idDirActual == id) {
+                return true;
+            }
+        }
+        return false;
+    }
 
     // ----------------------- FORMAT / ABRIR ------------------------------
 
@@ -195,6 +220,16 @@ public class SistemaArchivos {
         archivosPorSesion.put(sesion, id);
     }
 
+    public void registrarEdicion(Sesion sesion, int id) throws IOException {
+        for (Sesion editando : sesionesEditando) {
+            if (archivosPorSesion.get(editando) == id) {
+                throw new IOException("El archivo ya está abierto en note.");
+            }
+        }
+        registrarApertura(sesion, id);
+        sesionesEditando.add(sesion);
+    }
+
     public void registrarCierre(Sesion sesion) throws IOException {
         Integer id = archivosPorSesion.get(sesion);
         if (id != null) {
@@ -203,6 +238,7 @@ public class SistemaArchivos {
             archivo.abierto = archivo.aperturas > 0;
             escribirBCA(archivo);
             archivosPorSesion.remove(sesion);
+            sesionesEditando.remove(sesion);
         }
     }
 
@@ -224,6 +260,7 @@ public class SistemaArchivos {
             }
         }
         archivosPorSesion.clear();
+        sesionesEditando.clear();
     }
 
     public BCA leerBCA(int id) throws IOException {

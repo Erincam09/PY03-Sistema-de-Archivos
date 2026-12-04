@@ -61,7 +61,7 @@ public class ComandosArchivos {
         BCA archivo = archivoLegible(sesion, ruta);
         verificarPermiso(sesion, archivo, Permisos.poderEscribir);
         String contenido = leerTexto(archivo);
-        fs.registrarApertura(sesion, archivo.id);
+        fs.registrarEdicion(sesion, archivo.id);
         return contenido;
     }
 
@@ -181,8 +181,8 @@ public class ComandosArchivos {
 
     private void revisarBorrado(Sesion sesion, BCA entrada, boolean recursivo)
             throws IOException {
-        if (entrada.id == 0 || entrada.id == sesion.idDirActual) {
-            throw new IOException("No se puede borrar la raíz ni el directorio actual.");
+        if (entrada.id == 0 || entrada.id == sesion.idDirActual || fs.directorioEnUso(entrada.id)) {
+            throw new IOException("No se puede borrar la raíz ni un directorio en uso.");
         }
 
         if (entrada.abierto) {
