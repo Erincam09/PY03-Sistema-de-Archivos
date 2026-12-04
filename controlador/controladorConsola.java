@@ -26,6 +26,20 @@ public class ControladorConsola {
         montar(fs, usuarios, sesion);
     }
 
+    public String abrirNota(String ruta) throws IOException {
+        if (fs == null) {
+            throw new IOException("Escribe format para crear un disco.");
+        }
+        if (ruta.isBlank()) {
+            throw new IOException("Uso: note <archivo>");
+        }
+        return archivos.abrirNota(sesion, ruta);
+    }
+
+    public void cerrarNota(String contenido, boolean guardar) throws IOException {
+        archivos.cerrarNota(sesion, contenido, guardar);
+    }
+
     public String ejecutar(String linea, BiFunction<String, Boolean, String> pedir) {
         String entrada = linea.strip();
         if (entrada.isEmpty()) {

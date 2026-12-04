@@ -54,6 +54,29 @@ public class ComandosArchivos {
         fs.registrarCierre(sesion);
     }
 
+    public String abrirNota(Sesion sesion, String ruta) throws IOException {
+        if (fs.tieneArchivoAbierto(sesion)) {
+            throw new IOException("Cierra el archivo actual con q.");
+        }
+        BCA archivo = archivoLegible(sesion, ruta);
+        verificarPermiso(sesion, archivo, Permisos.poderEscribir);
+        String contenido = leerTexto(archivo);
+        fs.registrarApertura(sesion, archivo.id);
+        return contenido;
+    }
+
+    public void cerrarNota(Sesion sesion, String contenido, boolean guardar) throws IOException {
+        if (guardar) {
+            BCA archivo = fs.leerArchivoAbierto(sesion);
+            verificarPermiso(sesion, archivo, Permisos.poderEscribir);
+            byte[] datos = contenido.getBytes(StandardCharsets.UTF_8);
+            if (!java.util.Arrays.equals(datos, fs.leerContenidodelBCA(archivo))) {
+                fs.guardarEdicion(archivo, datos);
+            }
+        }
+        fs.registrarCierre(sesion);
+    }
+
     public String viewFCB(Sesion sesion, String ruta) throws IOException {
         BCA entrada = resolver(sesion, ruta);
         verificarPermiso(sesion, entrada, Permisos.poderLeer);

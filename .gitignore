@@ -2,6 +2,6 @@
 *.class
 /out/
 /out-verificacion/
-
+r
 # Discos virtuales locales
 *.fs

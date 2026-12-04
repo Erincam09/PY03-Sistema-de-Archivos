@@ -176,6 +176,14 @@ public class SistemaArchivos {
         return archivosPorSesion.containsKey(sesion);
     }
 
+    public BCA leerArchivoAbierto(Sesion sesion) throws IOException {
+        Integer id = archivosPorSesion.get(sesion);
+        if (id == null) {
+            throw new IOException("No hay un archivo abierto.");
+        }
+        return leerBCA(id);
+    }
+
     public void registrarApertura(Sesion sesion, int id) throws IOException {
         if (tieneArchivoAbierto(sesion)) {
             throw new IOException("Cierra el archivo actual con q.");
@@ -333,7 +341,32 @@ public class SistemaArchivos {
 
     public void escribirContenido(BCA bca, byte[] datos) throws IOException {
         liberarContenidodelBCA(bca);
+        asignarContenido(bca, datos);
+        escribirBCA(bca);
+        guardarMetadatos();
+    }
 
+    public void guardarEdicion(BCA original, byte[] datos) throws IOException {
+        BCA editado = BCA.fromBytes(original.toBytes());
+        editado.bloqueIndice = -1;
+        byte[] mapaAnterior = bitmap.toBytes(supBloques.bloquesBitmap * tamanoBloque);
+        int libresAntes = supBloques.bloquesLibres;
+
+        // El contenido anterior queda intacto mientras se escriben los bloques nuevos.
+        try {
+            asignarContenido(editado, datos);
+            escribirBCA(editado);
+        } catch (IOException error) {
+            bitmap = MapeoBits.fromBytes(mapaAnterior, supBloques.totalBloques);
+            supBloques.bloquesLibres = libresAntes;
+            throw error;
+        }
+
+        liberarContenidodelBCA(original);
+        guardarMetadatos();
+    }
+
+    private void asignarContenido(BCA bca, byte[] datos) throws IOException {
         if (datos.length == 0) {
             bca.tamano2 = 0;
         } else if (supBloques.estrategia == Bloques.esSecuencial) {
@@ -345,8 +378,6 @@ public class SistemaArchivos {
         }
 
         bca.fechaModificacion = System.currentTimeMillis();
-        escribirBCA(bca);
-        guardarMetadatos();
     }
 
     private void escribirSecuencial(BCA bca, byte[] datos) throws IOException {
