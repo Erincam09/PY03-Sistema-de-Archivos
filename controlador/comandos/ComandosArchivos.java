@@ -13,10 +13,11 @@ import modelo.fs.Directorios;
 import modelo.fs.SistemaArchivos;
 import modelo.seguridad.Permisos;
 import modelo.seguridad.Sesion;
+import modelo.seguridad.TablaUsuarios;
 
 public class ComandosArchivos {
 
-    private static final byte ENLACE_SIMBOLICO = 3;
+    private static final byte ENLACE_SIMBOLICO = BCA.enlace;
     private static final int MAX_ENLACES = 32;
 
     private final SistemaArchivos fs;
@@ -77,27 +78,45 @@ public class ComandosArchivos {
         fs.registrarCierre(sesion);
     }
 
-    public String viewFCB(Sesion sesion, String ruta) throws IOException {
-        BCA entrada = resolver(sesion, ruta);
+    public String viewFCB(Sesion sesion, String ruta, TablaUsuarios tabla) throws IOException {
+        BCA entrada = resolverSinSeguirEnlace(sesion, ruta);
         verificarPermiso(sesion, entrada, Permisos.poderLeer);
 
+        String tipo = "archivo";
+        if (entrada.tipo == BCA.directorio) {
+            tipo = "directorio";
+        } else if (entrada.tipo == BCA.enlace) {
+            tipo = "enlace";
+        }
+
+        int estrategia = fs.getSupBloques().estrategia;
         String ubicacion = "Sin bloques asignados";
         if (entrada.bloqueIndice != -1) {
-            String etiqueta = fs.getSupBloques().estrategia == Bloques.esIndice
+            String etiqueta = estrategia == Bloques.esIndice
                     ? "Bloque índice" : "Primer bloque de datos";
             ubicacion = etiqueta + " " + entrada.bloqueIndice;
         }
 
-        return "BCA: " + entrada.id
+        List<Integer> bloques = fs.bloquesDelBCA(entrada);
+        String nota = estrategia == Bloques.esIndice ? ", el primero es el bloque índice" : "";
+
+        String texto = "BCA: " + entrada.id
                 + "\nNombre: " + entrada.nombre
-                + "\nPropietario (ID): " + entrada.propietario
-                + "\nGrupo (ID): " + entrada.grupo
+                + "\nTipo: " + tipo
+                + "\nPropietario: " + tabla.nombreUsuario(entrada.propietario) + " (" + entrada.propietario + ")"
+                + "\nGrupo: " + tabla.nombreGrupo(entrada.grupo) + " (" + entrada.grupo + ")"
                 + "\nPermisos de dueño y grupo: " + entrada.permDueno + entrada.permGrupo
                 + "\nCreación: " + Instant.ofEpochMilli(entrada.fechaCreacion)
                 + "\nModificación: " + Instant.ofEpochMilli(entrada.fechaModificacion)
                 + "\nTamaño: " + entrada.tamano2 + " bytes"
+                + "\nEstrategia de asignación: " + Bloques.nombreEstrategia(estrategia)
                 + "\nUbicación: " + ubicacion
+                + "\nBloques (" + bloques.size() + nota + "): " + bloques
                 + "\nEstado: " + (entrada.abierto ? "Abierto" : "Cerrado");
+        if (entrada.tipo == BCA.enlace) {
+            texto += "\nApunta a: " + leerTexto(entrada);
+        }
+        return texto;
     }
 
     // ----------------------- whereis -----------------------
@@ -210,10 +229,8 @@ public class ComandosArchivos {
     // ----------------------- mv -----------------------
 
     public void mv(Sesion sesion, String origen, String destino) throws IOException {
-        Destino entradaOrigen = separarRuta(sesion, origen);
-        Destino entradaDestino = separarRuta(sesion, destino);
+        Destino entradaOrigen = separarRuta(sesion, quitarBarraFinal(origen));
         validarNombre(entradaOrigen.nombre());
-        validarNombre(entradaDestino.nombre());
 
         BCA padreOrigen = entradaOrigen.padre();
         verificarEscrituraEnDirectorio(sesion, padreOrigen);
@@ -221,13 +238,18 @@ public class ComandosArchivos {
         int idOrigen = buscarId(padreOrigen, entradaOrigen.nombre());
         BCA entrada = fs.leerBCA(idOrigen);
 
-        BCA padreDestino = entradaDestino.padre();
-        String nombreDestino = entradaDestino.nombre();
-        int idDestino = fs.buscarDirectorio(padreDestino, nombreDestino);
-        if (idDestino != -1
-                && fs.leerBCA(idDestino).tipo == BCA.directorio) {
+        // Si el destino ya es un directorio (.., /, dir/) se mueve adentro; si no, se renombra
+        BCA padreDestino;
+        String nombreDestino;
+        int idDestino = fs.resolverRuta(quitarBarraFinal(destino), sesion.idDirActual);
+        if (idDestino != -1 && fs.leerBCA(idDestino).tipo == BCA.directorio) {
             padreDestino = fs.leerBCA(idDestino);
             nombreDestino = entradaOrigen.nombre();
+        } else {
+            Destino entradaDestino = separarRuta(sesion, destino);
+            validarNombre(entradaDestino.nombre());
+            padreDestino = entradaDestino.padre();
+            nombreDestino = entradaDestino.nombre();
         }
 
         verificarEscrituraEnDirectorio(sesion, padreDestino);
@@ -260,7 +282,8 @@ public class ComandosArchivos {
 
     // ----------------------- ln -----------------------
 
-    public void ln(Sesion sesion, String rutaArchivo, String rutaEnlace) throws IOException {
+    // ln <nombre_enlace> <archivo_existente>: solo funciona si el usuario puede leer el archivo existente
+    public void ln(Sesion sesion, String rutaEnlace, String rutaArchivo) throws IOException {
         archivoLegible(sesion, rutaArchivo);
         String rutaAbsoluta = rutaArchivo.startsWith("/") ? rutaArchivo
                 : unirRuta(navegacion.rutaCompleta(sesion.idDirActual), rutaArchivo);
@@ -342,6 +365,26 @@ public class ComandosArchivos {
             throw new IOException("La ruta está vacía.");
         }
         return resolver(sesion, ruta, MAX_ENLACES);
+    }
+
+    // Igual que resolver, pero si el ultimo nombre es un enlace devuelve el enlace y no su destino
+    private BCA resolverSinSeguirEnlace(Sesion sesion, String ruta) throws IOException {
+        if (!ruta.isBlank() && !ruta.endsWith("/")) {
+            Destino destino = separarRuta(sesion, ruta);
+            verificarPermiso(sesion, destino.padre(), Permisos.poderEjecutar);
+            int id = fs.buscarDirectorio(destino.padre(), destino.nombre());
+            if (id != -1 && fs.leerBCA(id).tipo == ENLACE_SIMBOLICO) {
+                return fs.leerBCA(id);
+            }
+        }
+        return resolver(sesion, ruta);
+    }
+
+    private String quitarBarraFinal(String ruta) {
+        while (ruta.length() > 1 && ruta.endsWith("/")) {
+            ruta = ruta.substring(0, ruta.length() - 1);
+        }
+        return ruta;
     }
 
     private BCA resolver(Sesion sesion, String ruta, int enlacesRestantes) throws IOException {

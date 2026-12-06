@@ -35,6 +35,25 @@ public class MapeoBits {
         return total - bits.cardinality(); 
     }
 
+    // Una fila por cada 64 bloques: 1 = ocupado, 0 = libre
+    public String comoTexto() {
+        StringBuilder texto = new StringBuilder();
+        for (int i = 0; i < total; i++) {
+            if (i % 64 == 0) {
+                if (i > 0) {
+                    texto.append("\n");
+                }
+                texto.append(String.format("%6d: ", i));
+            }
+            if (bits.get(i)) {
+                texto.append('1');
+            } else {
+                texto.append('0');
+            }
+        }
+        return texto.toString();
+    }
+
     // Convierte a bytes con el tamano exacto que ocupa en disco
     public byte[] toBytes(int tamanoBytes) {
         byte[] resultado = new byte[tamanoBytes];

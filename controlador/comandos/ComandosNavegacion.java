@@ -91,7 +91,7 @@ public class ComandosNavegacion {
         }
         BCA f = fs.leerBCA(id);
 
-        if (f.tipo == BCA.archivo) {
+        if (f.tipo != BCA.directorio) {
             return "[A] " + f.nombre;
         }
 

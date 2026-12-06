@@ -10,6 +10,7 @@ public class BCA {
     public static final byte desocupado = 0;
     public static final byte archivo = 1;
     public static final byte directorio = 2;
+    public static final byte enlace = 3;
 
     public int id;
     public byte tipo = desocupado;

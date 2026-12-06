@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.function.BiFunction;
 
 import controlador.comandos.ComandosArchivos;
+import controlador.comandos.ComandosDump;
 import controlador.comandos.ComandosNavegacion;
 import modelo.fs.SistemaArchivos;
 import modelo.seguridad.ComandosSeguridad;
@@ -18,6 +19,7 @@ public class ControladorConsola {
     private ComandosArchivos archivos;
     private ComandosNavegacion navegacion;
     private ComandosSeguridad seguridad;
+    private ComandosDump dump;
     private TablaUsuarios usuarios;
     private Sesion sesion;
     private FormatoTerminal formato;
@@ -114,6 +116,7 @@ public class ControladorConsola {
                 }
                 case "useradd" -> {
                     validarCantidad(partes, 2, "useradd <usuario>");
+                    usuarios.validarNombreUsuario(partes[1]);
                     String nombre = solicitar(pedir, "Nombre completo", false);
                     seguridad.useradd(sesion, partes[1], nombre, claveNueva(pedir));
                     yield "Usuario creado: " + partes[1];
@@ -181,16 +184,18 @@ public class ControladorConsola {
                 }
                 case "viewFilesOpen" -> {
                     validarCantidad(partes, 1, "viewFilesOpen");
-                    yield "Total de aperturas: " + fs.contarAperturas();
+                    yield "Total de archivos abiertos: " + fs.contarAperturas()
+                            + "\n" + fs.archivosAbiertos();
                 }
                 case "viewFCB" -> {
                     validarCantidad(partes, 2, "viewFCB <ruta>");
-                    yield archivos.viewFCB(sesion, partes[1]);
+                    yield archivos.viewFCB(sesion, partes[1], usuarios);
                 }
                 case "infoFS" -> {
                     validarCantidad(partes, 1, "infoFS");
                     yield fs.infoFS();
                 }
+                case "dump" -> dump.dump(sesion, partes);
                 case "rm" -> {
                     boolean recursivo = partes.length > 1 && partes[1].equals("-R");
                     validarCantidad(partes, recursivo ? 3 : 2, "rm [-R] <ruta o patrón>");
@@ -211,9 +216,9 @@ public class ControladorConsola {
                     yield rutas.isEmpty() ? "Sin coincidencias." : String.join("\n", rutas);
                 }
                 case "ln" -> {
-                    validarCantidad(partes, 3, "ln <archivo> <enlace>");
+                    validarCantidad(partes, 3, "ln <nombre_enlace> <archivo_existente>");
                     archivos.ln(sesion, partes[1], partes[2]);
-                    yield "Enlace creado: " + partes[2];
+                    yield "Enlace creado: " + partes[1] + " -> " + partes[2];
                 }
                 case "pwd" -> {
                     validarCantidad(partes, 1, "pwd");
@@ -318,6 +323,7 @@ public class ControladorConsola {
         archivos = new ComandosArchivos(sistema);
         navegacion = new ComandosNavegacion(sistema);
         seguridad = new ComandosSeguridad(sistema, usuarios);
+        dump = new ComandosDump(sistema);
         sesion = inicio;
         fs.registrarSesion(sesion);
     }

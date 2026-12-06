@@ -114,6 +114,39 @@ public class TablaUsuarios {
         return null;
     }
 
+    public String nombreUsuario(int id) {
+        for (Usuario u : usuarios) {
+            if (u.id == id) {
+                return u.nombreUsuario;
+            }
+        }
+        return "desconocido";
+    }
+
+    public String nombreGrupo(int id) {
+        for (Grupo g : grupos) {
+            if (g.id == id) {
+                return g.nombre;
+            }
+        }
+        return "desconocido";
+    }
+
+    public void validarNombreUsuario(String nombre) throws IOException {
+        if (nombre.isEmpty() || nombre.equals(".") || nombre.equals("..")) {
+            throw new IOException("Nombre de usuario inválido");
+        }
+        for (int i = 0; i < nombre.length(); i++) {
+            char c = nombre.charAt(i);
+            if (c == '/' || Character.isWhitespace(c)) {
+                throw new IOException("El nombre de usuario no puede tener espacios ni /");
+            }
+        }
+        if (nombre.getBytes().length > Usuario.largoUsuario) {
+            throw new IOException("Nombre de usuario muy largo (máximo " + Usuario.largoUsuario + " caracteres)");
+        }
+    }
+
     // ----------------------- Operaciones -----------------------
 
     public void agregarGrupo(String nombre) throws IOException {
@@ -129,9 +162,7 @@ public class TablaUsuarios {
     }
 
     public void agregarUsuario(String nombre, String nombreCompleto, String clave, int idGrupo) throws IOException {
-        if (nombre.length() > Usuario.largoUsuario) {
-            throw new IOException("Nombre de usuario muy largo");
-        }
+        validarNombreUsuario(nombre);
         if (buscarUsuario(nombre) != null) {
             throw new IOException("El usuario ya existe");
         }

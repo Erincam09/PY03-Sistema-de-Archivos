@@ -8,8 +8,8 @@ import utils.Texto;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -23,7 +23,7 @@ public class SistemaArchivos {
     private DiscoVirtual disco;
     private Bloques supBloques;
     private MapeoBits bitmap;
-    private final Map<Sesion, Integer> archivosPorSesion = new HashMap<>();
+    private final Map<Sesion, Integer> archivosPorSesion = new LinkedHashMap<>();
     private final Set<Sesion> sesionesEditando = new HashSet<>();
     private final Set<Sesion> sesiones = new HashSet<>();
 
@@ -256,6 +256,22 @@ public class SistemaArchivos {
             total += leerBCA(id).aperturas;
         }
         return total;
+    }
+
+    // Una fila por sesion con archivo abierto: usuario, id del BCA, archivo y modo (less o note)
+    public String archivosAbiertos() throws IOException {
+        StringBuilder texto = new StringBuilder();
+        texto.append(String.format("%-16s %-5s %-32s %s", "Usuario", "BCA", "Archivo", "Modo"));
+        for (Sesion sesion : archivosPorSesion.keySet()) {
+            BCA archivo = leerBCA(archivosPorSesion.get(sesion));
+            String modo = "less";
+            if (sesionesEditando.contains(sesion)) {
+                modo = "note";
+            }
+            texto.append("\n").append(String.format("%-16s %-5d %-32s %s",
+                    sesion.usuario.nombreUsuario, archivo.id, archivo.nombre, modo));
+        }
+        return texto.toString();
     }
 
     private void limpiarAperturas() throws IOException {
@@ -502,6 +518,39 @@ public class SistemaArchivos {
     }
 
     
+    // Numeros de bloque que usa el BCA (en indexada el primero es el bloque indice)
+    public List<Integer> bloquesDelBCA(BCA bca) throws IOException {
+        List<Integer> lista = new ArrayList<>();
+        if (bca.bloqueIndice == -1) {
+            return lista;
+        }
+
+        if (supBloques.estrategia == Bloques.esSecuencial) {
+            int cantidad = (bca.tamano2 + tamanoBloque - 1) / tamanoBloque;
+            for (int i = 0; i < cantidad; i++) {
+                lista.add(bca.bloqueIndice + i);
+            }
+
+        } else if (supBloques.estrategia == Bloques.esLista) {
+            int bloque = bca.bloqueIndice;
+            while (bloque != 0) {
+                lista.add(bloque);
+                bloque = ByteBuffer.wrap(disco.leerBloque(bloque)).getInt();
+            }
+
+        } else {
+            lista.add(bca.bloqueIndice);
+            ByteBuffer b = ByteBuffer.wrap(disco.leerBloque(bca.bloqueIndice));
+            for (int i = 0; i < tamanoBloque / 4; i++) {
+                int bloqueDatos = b.getInt();
+                if (bloqueDatos != 0) {
+                    lista.add(bloqueDatos);
+                }
+            }
+        }
+        return lista;
+    }
+
     public byte[] leerContenidodelBCA(BCA bca) throws IOException {
         byte[] datos = new byte[bca.tamano2];
         if (bca.bloqueIndice == -1) {
@@ -755,6 +804,10 @@ public class SistemaArchivos {
 
     public DiscoVirtual getDisco() {
         return disco;
+    }
+
+    public MapeoBits getBitmap() {
+        return bitmap;
     }
 
     public void cerrar() throws IOException {
